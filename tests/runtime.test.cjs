@@ -27,7 +27,7 @@ function fixture(dir, {
 }
 
 test("专用运行时使用底层 CLI 和隔离服务状态，不改变当前进程环境", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-runtime-test-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-runtime-test-"));
   const previous = process.env.PASEO_RYUGI_RUNTIME_DIR;
   const originalCli = process.env.RYUGI_CLI_PATH;
   const originalHome = process.env.RYUGI_SERVER_HOME;
@@ -98,7 +98,7 @@ test("兼容旧版 ryugi-artifacts 与 using-ryugi 运行时布局", () => {
 
 test("动态解析并安装最新稳定版 artideck，禁用 npm scripts/git hooks，并可重复执行", async () => {
   const { setupRuntime, ARTIDECK_REPOSITORY } = await import("../scripts/setup-runtime.mjs");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-setup-test-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-setup-test-"));
   const calls = [];
   let checkedOut = false;
   const run = (command, args) => {
@@ -157,7 +157,7 @@ test("动态解析并安装最新稳定版 artideck，禁用 npm scripts/git hoo
 });
 
 test("手动更新同时启用新 CLI 和工作流，并保留原有工件及服务状态", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-update-test-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-update-test-"));
   const previous = process.env.PASEO_RYUGI_RUNTIME_DIR;
   const release = "1.200.0";
   let socketDir;

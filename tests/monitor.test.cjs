@@ -17,7 +17,7 @@ async function until(check) {
 }
 
 async function fixture(t, onEvent, overrides = {}) {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-mon-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-mon-"));
   const socketPath = path.join(home, "hub.sock");
   const messages = [];
   const sockets = [];
@@ -99,7 +99,7 @@ test("retract 取消等待重试的通知", async (t) => {
 });
 
 test("HTTP 订阅使用 server-info key 和项目 header，非成功状态抛错", async (t) => {
-  const home = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-sub-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-sub-"));
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = "";

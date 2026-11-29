@@ -4,7 +4,7 @@ const { once } = require("node:events");
 const test = require("node:test");
 const { startArtifactProxy } = require("../server/artifactProxy.ts");
 
-test("认证后转发整个 Ryugi 端口，包括未从会话打开的页面和跨工件请求", async (t) => {
+test("认证后转发整个 Artideck 端口，包括未从会话打开的页面和跨工件请求", async (t) => {
   const contentBase = "/c/test-project/artboard/example/";
   const upstream = createServer((req, res) => {
     if (req.url === "/api/artifacts/artboard/example") {
@@ -58,7 +58,7 @@ test("认证后转发整个 Ryugi 端口，包括未从会话打开的页面和�
     req.end();
   });
   const page = "/document/other-id?view=full";
-  const loginPath = "/__paseo_ryugi/login?next=" + encodeURIComponent(page);
+  const loginPath = "/__paseo_artideck/login?next=" + encodeURIComponent(page);
   assert.equal((await request("/")).status, 401);
   const prompt = await request(page, { accept: "text/html" });
   assert.equal(prompt.status, 401);
@@ -68,7 +68,7 @@ test("认证后转发整个 Ryugi 端口，包括未从会话打开的页面和�
   assert.equal((await request(loginPath, { body: "password=wrong" })).status, 401);
   const credentials = new URLSearchParams({ password }).toString();
   assert.equal((await request(loginPath, { origin: "https://untrusted.example", body: credentials })).status, 403);
-  assert.equal((await request("/__paseo_ryugi/login?next=%2F%2Funtrusted.example", { body: credentials })).status, 400);
+  assert.equal((await request("/__paseo_artideck/login?next=%2F%2Funtrusted.example", { body: credentials })).status, 400);
   const login = await request(loginPath, { body: credentials });
   assert.equal(login.status, 303);
   assert.equal(login.headers.location, publicOrigin + page);
@@ -101,7 +101,7 @@ test("按端口复用隧道，切换端口不关闭上一条隧道", async (t) =
   const os = require("node:os");
   const path = require("node:path");
   const { createQuickTunnel } = require("../server/quickTunnel.ts");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-tunnel-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-tunnel-"));
   const binary = path.join(dir, "cloudflared");
   const calls = path.join(dir, "calls");
   fs.writeFileSync(binary, `#!${process.execPath}
@@ -119,6 +119,7 @@ setInterval(() => {}, 500);
   const local = "http://localhost:27523/document/actual-id?view=full#answer";
   const password = "proxy-password";
   const otherPage = "http://localhost:27523/artboard/second-id?mode=preview";
+  assert.equal(await tunnel.resolve(local), undefined, "未开启隧道时 resolve 应返回 undefined");
   const [documentUrl, boardUrl] = await Promise.all([
     tunnel.open(local, password),
     tunnel.open(otherPage, password),
@@ -129,6 +130,8 @@ setInterval(() => {}, 500);
   assert.equal(launches().length, 1);
   assert.equal(documentUrl, firstOrigin + "/document/actual-id?view=full#answer");
   assert.equal(boardUrl, firstOrigin + "/artboard/second-id?mode=preview");
+  assert.equal(await tunnel.resolve(otherPage.replace("localhost", "127.0.0.1")), boardUrl);
+  assert.equal(await tunnel.resolve(local.replace(":27523", ":27599")), undefined);
   assert.equal(await tunnel.open(otherPage.replace("localhost", "127.0.0.1"), password), boardUrl);
   assert.equal(launches().length, 1);
   assert.deepEqual(first.args.slice(0, 4), ["tunnel", "--no-autoupdate", "--protocol", "http2"]);
@@ -150,6 +153,7 @@ setInterval(() => {}, 500);
   assert.deepEqual(states, [false, true, false, true]);
   const proxyUrls = launches().slice(1).map(({ args }) => args[5]);
   assert.equal(tunnel.stop(), true);
+  assert.equal(await tunnel.resolve(local), undefined);
   assert.equal(tunnel.stop(), false);
   assert.deepEqual(states.slice(0, 2), [false, true]);
   assert.equal(states.at(-1), false);

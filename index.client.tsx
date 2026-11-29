@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import { MonitorNotice, monitorNoticeSchema, parseMonitorNotice } from "./client/MonitorNotice.js";
 import { canOpenLocally } from "./client/artifactUrl.js";
-import { remoteArtifactRpc } from "./shared/remoteAccess.js";
+import { remoteArtifactRpc, tunnelStatus } from "./shared/remoteAccess.js";
 import { DesignSettings } from "./client/DesignSettings.js";
 import { messages } from "./client/messages.js";
 import { sessionDataRpc, workspaceChanges } from "./shared/contracts.js";
@@ -50,18 +50,21 @@ export default function contribute(client: PluginClientContext) {
   const removeBrowserScreen = client.addScreen({ id: "artifact-browser", title: "Artideck", Component: ArtifactBrowser });
   const removeDesignSettings = client.addSettingsScreen({ id: "design", title: messages.message("runtime.settings"), icon: "Palette", Component: DesignSettings });
   const removeTransformer = client.addTimelineTransformer({
-    id: "ryugi-monitor-notice",
+    id: "artideck-monitor-notice",
     query: { itemType: "user_message" },
     transform({ item }) {
       const data = parseMonitorNotice(item.text);
-      if (data) return { items: [{ type: "plugin", kind: "ryugi-monitor-notice", version: 1, data }] };
+      if (data) return { items: [{ type: "plugin", kind: "artideck-monitor-notice", version: 1, data }] };
     },
   });
-  const removeRenderer = client.addTimelineRenderer({ kind: "ryugi-monitor-notice", version: 1, schema: monitorNoticeSchema, Component: MonitorNotice });
+  const removeRenderer = client.addTimelineRenderer({ kind: "artideck-monitor-notice", version: 1, schema: monitorNoticeSchema, Component: MonitorNotice });
   const lifetime = new AbortController();
   let browser: BrowserPreference = defaultArtifactBrowser;
   const browserWatch = client.subscribe(browserChanges, {}, (event) => { browser = event.browser; }, { signal: lifetime.signal });
-  void browserWatch.ready.catch((error) => { if (!lifetime.signal.aborted) console.error("[Ryugi] 浏览器设置同步失败", error); });
+  void browserWatch.ready.catch((error) => { if (!lifetime.signal.aborted) console.error("[Artideck] 浏览器设置同步失败", error); });
+  let tunnelActive = false;
+  const tunnelWatch = client.subscribe(tunnelStatus, {}, (event) => { tunnelActive = event.active; }, { signal: lifetime.signal });
+  void tunnelWatch.ready.catch((error) => { if (!lifetime.signal.aborted) console.error("[Artideck] 隧道状态同步失败", error); });
   const agents = new Map<string, { workspaceId: string; checking: boolean; pending: boolean; localProbe?: string; artifacts: Map<ArtifactType, { url: string; button?: PluginButtonRegistration<PluginText> }>; stopWatch?: () => void }>();
   const remove = (id: string) => { const state = agents.get(id); state?.stopWatch?.(); for (const entry of state?.artifacts.values() || []) entry.button?.remove(); agents.delete(id); };
   const check = async (id: string) => {
@@ -81,7 +84,7 @@ export default function contribute(client: PluginClientContext) {
         else {
           const next = { url: artifact.url, button: undefined as PluginButtonRegistration<PluginText> | undefined };
           next.button = client.addComposerPill({
-            id: `ryugi-${kind}`, workspaceId: state.workspaceId, agentId: id,
+            id: `artideck-${kind}`, workspaceId: state.workspaceId, agentId: id,
             button: {
               title: messages.message(kind),
               icon: artifactIcons[kind],
@@ -89,7 +92,7 @@ export default function contribute(client: PluginClientContext) {
                 kind: "action",
                 async onPress() {
                   const localUrl = next.url;
-                  const url = !state.localProbe || await canOpenLocally(state.localProbe)
+                  const url = !tunnelActive || !state.localProbe || await canOpenLocally(state.localProbe)
                     ? localUrl
                     : (await client.rpc(remoteArtifactRpc, { url: localUrl })).url;
                   if (lifetime.signal.aborted || agents.get(id) !== state) return;
@@ -104,7 +107,7 @@ export default function contribute(client: PluginClientContext) {
           state.artifacts.set(kind, next);
         }
       }
-    } catch (error) { console.error("[Ryugi] 会话同步失败", error); }
+    } catch (error) { console.error("[Artideck] 会话同步失败", error); }
     finally { state.checking = false; if (state.pending) { state.pending = false; void check(id); } }
   };
   const register = (agent: { id: string; workspaceId?: string | null }) => {
@@ -114,9 +117,9 @@ export default function contribute(client: PluginClientContext) {
       remove(agent.id);
       const state = { workspaceId: agent.workspaceId, checking: false, pending: false, artifacts: new Map(), stopWatch: undefined as (() => void) | undefined };
       agents.set(agent.id, state);
-      const watch = client.subscribe(workspaceChanges, { workspaceId: agent.workspaceId }, () => { void check(agent.id); }, { signal: lifetime.signal, onClosed: ({ error }) => { if (error) console.error("[Ryugi] 文件订阅失败", error); } });
+      const watch = client.subscribe(workspaceChanges, { workspaceId: agent.workspaceId }, () => { void check(agent.id); }, { signal: lifetime.signal, onClosed: ({ error }) => { if (error) console.error("[Artideck] 文件订阅失败", error); } });
       state.stopWatch = watch;
-      void watch.ready.catch((error) => { if (!lifetime.signal.aborted) console.error("[Ryugi] 文件订阅失败", error); });
+      void watch.ready.catch((error) => { if (!lifetime.signal.aborted) console.error("[Artideck] 文件订阅失败", error); });
     }
     void check(agent.id);
   };
@@ -161,7 +164,7 @@ export default function contribute(client: PluginClientContext) {
           }
         },
       });
-    }).catch((error) => { if (!lifetime.signal.aborted) console.error("[Ryugi] 会话订阅失败", error); });
+    }).catch((error) => { if (!lifetime.signal.aborted) console.error("[Artideck] 会话订阅失败", error); });
   };
   watchAgents(false, regularAgents);
   watchAgents(true, botAgents);

@@ -5,8 +5,8 @@ import { URL } from "node:url";
 import { once } from "node:events";
 import { json } from "node:stream/consumers";
 
-const loginPath = "/__paseo_ryugi/login";
-const sessionCookie = "__Host-ryugi-remote";
+const loginPath = "/__paseo_artideck/login";
+const sessionCookie = "__Host-artideck-remote";
 const digest = (value: string) => createHash("sha256").update(value).digest();
 
 function promptForPassword(res: ServerResponse, next: string, wrong = false) {
@@ -18,7 +18,7 @@ function promptForPassword(res: ServerResponse, next: string, wrong = false) {
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>访问 Ryugi 工件</title>
+<title>访问 Artideck 工件</title>
 <style>
   :root { color-scheme: light dark; font: 16px system-ui; }
   main { max-width: 24rem; margin: 12vh auto; padding: 1rem; }
@@ -26,7 +26,7 @@ function promptForPassword(res: ServerResponse, next: string, wrong = false) {
   input, button { font: inherit; padding: .6rem; }
 </style>
 <main>
-  <h1>访问 Ryugi 工件</h1>
+  <h1>访问 Artideck 工件</h1>
   <form method="post" action="${loginPath}?next=${encodeURIComponent(next)}">
     <label for="password">访问密码</label>
     <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
@@ -40,7 +40,7 @@ function promptForPassword(res: ServerResponse, next: string, wrong = false) {
 export async function startArtifactProxy(target: URL, publicOrigin: () => string | undefined, password: string) {
   const port = Number(target.port);
   const sockets = new Set<Socket>();
-  if (!password) throw new Error("Ryugi remote access requires a password");
+  if (!password) throw new Error("Artideck remote access requires a password");
   const expectedPassword = digest(password);
   const session = `${sessionCookie}=${randomBytes(32).toString("base64url")}`;
   const authorized = (req: IncomingMessage) => req.headers.cookie?.split(/;\s*/).includes(session);
@@ -132,12 +132,12 @@ export async function startArtifactProxy(target: URL, publicOrigin: () => string
         void json(response).then((value) => {
           if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid artboard metadata");
           const { boardPort, boardPath, ...metadata } = value as Record<string, unknown>;
-          // The Quick Tunnel exposes the main Ryugi origin. Use its same-origin preview route.
+          // The Quick Tunnel exposes the main Artideck origin. Use its same-origin preview route.
           delete headers["content-length"];
           delete headers["transfer-encoding"];
           delete headers.etag;
           res.writeHead(200, headers).end(JSON.stringify(metadata));
-        }).catch(() => res.writeHead(502, { "Cache-Control": "no-store" }).end("Ryugi preview metadata unavailable"));
+        }).catch(() => res.writeHead(502, { "Cache-Control": "no-store" }).end("Artideck preview metadata unavailable"));
         return;
       }
       res.writeHead(response.statusCode ?? 502, headers);
@@ -146,7 +146,7 @@ export async function startArtifactProxy(target: URL, publicOrigin: () => string
     });
     upstream.on("error", () => {
       if (!res.headersSent) res.writeHead(502);
-      res.end("Ryugi unavailable");
+      res.end("Artideck unavailable");
     });
     res.on("close", () => upstream.destroy());
     req.pipe(upstream);

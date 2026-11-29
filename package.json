@@ -1,5 +1,5 @@
 {
-  "name": "ryugi-paseo-plugin",
+  "name": "artideck-paseo-plugin",
   "version": "0.2.5",
   "files": [
     "paseo-plugin.json",
@@ -28,10 +28,10 @@
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
-  "description": "Open Artideck (formerly Ryugi) documents and artboards from Paseo and send feedback back to the Agent session that created them.",
+  "description": "Open Artideck documents and artboards from Paseo and send feedback back to the Agent session that created them.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/zwmmm/ryugi-paseo-plugin.git"
+    "url": "git+https://github.com/zwmmm/artideck-paseo-plugin.git"
   },
   "publishConfig": {
     "access": "public",

@@ -25,7 +25,7 @@ export function createLocalProbe() {
   let closed = false;
   return {
     url() {
-      if (closed) throw new Error("Ryugi plugin is closed");
+      if (closed) throw new Error("Artideck plugin is closed");
       return url ??= (async () => {
         server.listen(0, "127.0.0.1");
         await once(server, "listening");
@@ -61,10 +61,15 @@ export function createQuickTunnel(binary: string) {
     return true;
   }
 
-  async function open(localUrl: string, password: string) {
+  function parseLocalUrl(localUrl: string) {
     const local = new URL(localUrl);
     if (local.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(local.hostname)
-      || !local.port || local.username || local.password) throw new Error("Invalid local Ryugi URL");
+      || !local.port || local.username || local.password) throw new Error("Invalid local Artideck URL");
+    return local;
+  }
+
+  async function open(localUrl: string, password: string) {
+    const local = parseLocalUrl(localUrl);
     const port = local.port;
     let current = tunnels.get(port);
     if (!current || current.password !== password) {
@@ -88,12 +93,22 @@ export function createQuickTunnel(binary: string) {
       current = started;
     }
     const origin = await current.ready;
-    if (tunnels.get(port) !== current) throw new Error("Ryugi tunnel connection changed. Try opening the artifact again.");
+    if (tunnels.get(port) !== current) throw new Error("Artideck tunnel connection changed. Try opening the artifact again.");
+    return origin + local.pathname + local.search + local.hash;
+  }
+
+  async function resolve(localUrl: string) {
+    const local = parseLocalUrl(localUrl);
+    const current = tunnels.get(local.port);
+    if (!current) return undefined;
+    const origin = await current.ready;
+    if (tunnels.get(local.port) !== current) return undefined;
     return origin + local.pathname + local.search + local.hash;
   }
 
   return {
     open,
+    resolve,
     stop,
     subscribe(listener: (active: boolean) => void) {
       listeners.add(listener);
@@ -107,7 +122,7 @@ async function startTunnel(binary: string, target: URL, controller: AbortControl
   const { signal } = controller;
   let origin: string | undefined;
   const proxy = await startArtifactProxy(target, () => origin, password);
-  if (signal.aborted) { proxy.close(); throw new Error("Ryugi tunnel stopped"); }
+  if (signal.aborted) { proxy.close(); throw new Error("Artideck tunnel stopped"); }
   return new Promise((resolve, reject) => {
     const child = spawn(binary, [
       "tunnel", "--no-autoupdate", "--protocol", "http2",
@@ -122,8 +137,8 @@ async function startTunnel(binary: string, target: URL, controller: AbortControl
       reject(error);
       controller.abort();
     };
-    const onAbort = () => close(new Error("Ryugi tunnel stopped"), true);
-    const timer = setTimeout(() => close(new Error("Ryugi tunnel timed out while connecting to Cloudflare"), true), 20_000);
+    const onAbort = () => close(new Error("Artideck tunnel stopped"), true);
+    const timer = setTimeout(() => close(new Error("Artideck tunnel timed out while connecting to Cloudflare"), true), 20_000);
     signal.addEventListener("abort", onAbort, { once: true });
     let log = "";
     let registered = false;

@@ -13,7 +13,7 @@ export const browserSettings = defineSettings({
 });
 
 export const browserChanges = defineSubscription({
-  name: "ryugi.browser-changes",
+  name: "artideck.browser-changes",
   input: z.object({}),
   event: z.object({ browser }),
 });

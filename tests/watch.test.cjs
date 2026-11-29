@@ -7,7 +7,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { watchArtifacts } = require("../server/watchArtifacts.ts");
 
 test("目录删除和重建后仍能通知评论变化，停止后释放监听", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-watch-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-watch-"));
   const artideck = path.join(dir, ".artideck");
   const artifacts = path.join(artideck, "artifacts");
   const artifact = path.join(artifacts, "artboard", "login");

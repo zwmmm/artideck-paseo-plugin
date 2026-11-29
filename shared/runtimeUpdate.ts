@@ -2,13 +2,13 @@ import { defineRpc, defineSubscription, type SubscriptionEvent } from "@getpaseo
 import { z } from "zod";
 
 export const startRuntimeUpdate = defineRpc({
-  name: "ryugi.start-runtime-update",
+  name: "artideck.start-runtime-update",
   input: z.object({}),
   output: z.object({}),
 });
 
 export const runtimeUpdateStatus = defineSubscription({
-  name: "ryugi.runtime-update-status",
+  name: "artideck.runtime-update-status",
   input: z.object({}),
   event: z.object({
     version: z.string(),

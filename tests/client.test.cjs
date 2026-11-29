@@ -3,7 +3,7 @@ const Module = require("node:module");
 const test = require("node:test");
 const { PluginTranslationRuntime } = require("@getpaseo/plugin/client/host");
 
-test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新设置", async () => {
+test("插件在同一个设置页提供浏览器、远程访问和 Artideck 更新设置", async () => {
   const load = Module._load;
   const external = [];
   const opened = [];
@@ -31,7 +31,7 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
       useTranslation: (messages) => ({ t: (key, values) => renderingDesign ? runtime.resolve(messages.message(key, values)) : key }),
       useRpc: (contract) => async () => { runtimeCalls.push(contract.name); },
       useSubscription: (contract, _input, onEvent) => {
-        assert.equal(contract.name, "ryugi.runtime-update-status");
+        assert.equal(contract.name, "artideck.runtime-update-status");
         onRuntimeStatus = onEvent;
         return { status: "live" };
       },
@@ -48,6 +48,7 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
   let backgroundObserver;
   let onChange;
   let onBrowserChange;
+  let onTunnelChange;
   const settingsScreens = new Map();
   const saved = [];
   let pill;
@@ -80,18 +81,21 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
     addComposerPill: ({ id, agentId, workspaceId, button }) => {
       active.add(id); buttons.set(id, button);
       if (agentId === agent.id) pill = button;
-      else assert.deepEqual({ id, agentId, workspaceId }, { id: "ryugi-document", agentId: bot.id, workspaceId: bot.workspaceId });
+      else assert.deepEqual({ id, agentId, workspaceId }, { id: "artideck-document", agentId: bot.id, workspaceId: bot.workspaceId });
       return { remove: () => active.delete(id) };
     },
     subscribe: (contract, input, callback) => {
-      if (contract.name === "ryugi.workspace-changes") {
+      if (contract.name === "artideck.workspace-changes") {
         if (input.workspaceId === agent.workspaceId) onChange = callback;
+      } else if (contract.name === "artideck.tunnel-status") {
+        onTunnelChange = callback;
+      } else {
+        onBrowserChange = callback;
       }
-      else onBrowserChange = callback;
       return Object.assign(() => {}, { ready: Promise.resolve() });
     },
     rpc: async (contract, input) => {
-      if (contract.name === "ryugi.remote-artifact") {
+      if (contract.name === "artideck.remote-artifact") {
         remoteCalls.push(input);
         return { url: "https://client-test.trycloudflare.com/html/updated-id?key=new" };
       }
@@ -115,10 +119,10 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   try {
     await settle(); await settle();
-    assert.deepEqual([...active].sort(), ["ryugi-artboard", "ryugi-document"]);
+    assert.deepEqual([...active].sort(), ["artideck-artboard", "artideck-document"]);
     assert.deepEqual(backgroundChecks, [bot.id]);
     backgroundObserver.update({ type: "agent_update", payload: { kind: "upsert", agent: { ...bot, metadata: {} } } });
-    assert.deepEqual([...active], ["ryugi-artboard"]);
+    assert.deepEqual([...active], ["artideck-artboard"]);
     const text = 'Artideck monitor: ryugi-answers\n通知\n' + JSON.stringify({ type: 'ryugi-answers', project: '/project', artifact: 'document/test', questions: 4 });
     const replacement = transformer.transform({ item: { type: 'user_message', text }, phase: 'complete' });
     assert.equal(replacement.items[0].data.type, 'ryugi-answers');
@@ -126,7 +130,7 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
     assert.equal(replacement.items[0].data.text, text);
     assert.equal(renderer.kind, replacement.items[0].kind);
     assert.equal(transformer.transform({ item: { type: 'user_message', text: '正常的用户消息' }, phase: 'complete' }), undefined);
-    assert.deepEqual([...active], ["ryugi-artboard"]);
+    assert.deepEqual([...active], ["artideck-artboard"]);
     assert.equal(runtime.resolve(pill.title), "Artboard");
     locale = "zh-CN";
     assert.equal(runtime.resolve(pill.title), "画板");
@@ -136,31 +140,31 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
     assert.equal(opened.length, 1);
     onChange({ changed: true });
     await settle(); await settle();
-    assert.deepEqual([...active], ["ryugi-artboard"]);
+    assert.deepEqual([...active], ["artideck-artboard"]);
     const kinds = ['document', 'artboard', 'html', 'slides', 'whiteboard', 'verify', 'report', 'storyboard'];
     artifacts = kinds.map((kind) => ({ artifact: `${kind}/example`, url: `http://localhost/${kind}/actual-id?key=test` }));
     artifacts.push({ artifact: 'slides/second', url: 'http://localhost/slides/second-id' });
     onChange({ changed: true });
     await settle(); await settle();
-    assert.deepEqual([...active].sort(), kinds.map((kind) => `ryugi-${kind}`).sort());
+    assert.deepEqual([...active].sort(), kinds.map((kind) => `artideck-${kind}`).sort());
     const titles = ['文档', '画板', 'HTML', '幻灯片', '白板', '验证报告', '数据报告', '分镜'];
     for (let i = 0; i < kinds.length; i++) {
-      const button = buttons.get(`ryugi-${kinds[i]}`);
+      const button = buttons.get(`artideck-${kinds[i]}`);
       assert.equal(runtime.resolve(button.title), titles[i]);
       await button.behavior.onPress();
       assert.deepEqual(opened.at(-1), { url: artifacts[i].url, workspaceId: "ws" });
     }
     locale = 'en';
-    assert.equal(runtime.resolve(buttons.get('ryugi-slides').title), 'Slides');
+    assert.equal(runtime.resolve(buttons.get('artideck-slides').title), 'Slides');
     artifacts = [{ artifact: 'html/updated', url: 'http://localhost/html/updated-id?key=new' }];
     onChange({ changed: true });
     await settle(); await settle();
-    assert.deepEqual([...active], ['ryugi-html']);
-    await buttons.get('ryugi-html').behavior.onPress();
+    assert.deepEqual([...active], ['artideck-html']);
+    await buttons.get('artideck-html').behavior.onPress();
     assert.deepEqual(opened.at(-1), { url: 'http://localhost/html/updated-id?key=new', workspaceId: "ws" });
     assert.deepEqual(external, []);
     client.openScreen = (value) => { route = value; };
-    await buttons.get('ryugi-html').behavior.onPress();
+    await buttons.get('artideck-html').behavior.onPress();
     const fallback = renderScreen(undefined);
     assert.equal(fallback.props.children.props.href, 'http://localhost/html/updated-id?key=new');
     assert.equal(opened.length, 10);
@@ -190,27 +194,36 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
     await select.props.onValueChange("system");
     assert.deepEqual(saved, [{ values: { browser: "system" }, revision: "current" }]);
     const previousRoute = route;
-    await buttons.get('ryugi-html').behavior.onPress();
+    await buttons.get('artideck-html').behavior.onPress();
     assert.deepEqual(external, ['http://localhost/html/updated-id?key=new']);
     assert.equal(route, previousRoute);
     onBrowserChange({ browser: "paseo" });
     client.openScreen = (value) => { route = value; renderScreen(desktop); };
-    await buttons.get('ryugi-html').behavior.onPress();
+    await buttons.get('artideck-html').behavior.onPress();
     assert.equal(opened.length, 11);
     probe = "http://127.0.0.1:49152/this-host";
     onChange({ changed: true });
     await settle();
+    global.fetch = async () => ({ ok: true, text: async () => "different-host" });
+    await buttons.get('artideck-html').behavior.onPress();
+    assert.equal(opened.at(-1).url, "http://localhost/html/updated-id?key=new", "未开启隧道时远程也直接打开正常本地地址");
+    assert.deepEqual(remoteCalls, []);
+    onTunnelChange({ active: true });
     global.fetch = async () => ({ ok: true, text: async () => "this-host" });
-    await buttons.get('ryugi-html').behavior.onPress();
+    await buttons.get('artideck-html').behavior.onPress();
     assert.equal(opened.at(-1).url, "http://localhost/html/updated-id?key=new");
     assert.deepEqual(remoteCalls, []);
     global.fetch = async () => ({ ok: true, text: async () => "different-host" });
-    await buttons.get('ryugi-html').behavior.onPress();
+    await buttons.get('artideck-html').behavior.onPress();
     assert.equal(opened.at(-1).url, "https://client-test.trycloudflare.com/html/updated-id?key=new");
     assert.deepEqual(remoteCalls, [{ url: "http://localhost/html/updated-id?key=new" }]);
     onBrowserChange({ browser: "system" });
-    await buttons.get('ryugi-html').behavior.onPress();
+    await buttons.get('artideck-html').behavior.onPress();
     assert.equal(external.at(-1), "https://client-test.trycloudflare.com/html/updated-id?key=new");
+    onTunnelChange({ active: false });
+    await buttons.get('artideck-html').behavior.onPress();
+    assert.equal(external.at(-1), "http://localhost/html/updated-id?key=new", "关闭隧道后恢复打开正常地址");
+    assert.equal(remoteCalls.length, 2);
     observer.update({ type: 'agent_update', payload: { kind: 'remove', agentId: 'agent' } });
     assert.equal(active.size, 0);
 
@@ -228,7 +241,7 @@ test("插件在同一个设置页提供浏览器、远程访问和 Ryugi 更新�
     assert.match(cell.props.hint, /1\.117\.1/);
     assert.equal(cell.props.actionLabel, "手动更新");
     await cell.props.onPress();
-    assert.deepEqual(runtimeCalls, ["ryugi.start-runtime-update"]);
+    assert.deepEqual(runtimeCalls, ["artideck.start-runtime-update"]);
     onRuntimeStatus({ version: "1.117.1", phase: "updating" });
     assert.equal(renderDesign().props.disabled, true);
     onRuntimeStatus({ version: "1.200.0", phase: "updated" });

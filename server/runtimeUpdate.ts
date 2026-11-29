@@ -66,7 +66,7 @@ export function registerRuntimeUpdates(server: PluginServerContext, runtimeDir: 
     if (signal.aborted) return;
     const listener = (status: RuntimeUpdateStatus) => {
       void push(status).catch((error) => {
-        if (!signal.aborted) console.error("[Ryugi] 更新状态推送失败", error);
+        if (!signal.aborted) console.error("[Artideck] 更新状态推送失败", error);
       });
     };
     listeners.add(listener);
@@ -88,7 +88,7 @@ export function registerRuntimeUpdates(server: PluginServerContext, runtimeDir: 
       (result) => { if (!lifetime.signal.aborted) setPhase(result); },
       (error) => {
         if (lifetime.signal.aborted) return;
-        console.error("[Ryugi] 运行时更新失败", error);
+        console.error("[Artideck] 运行时更新失败", error);
         setPhase("failed");
       },
     );

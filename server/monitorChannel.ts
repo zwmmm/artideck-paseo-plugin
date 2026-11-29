@@ -147,7 +147,7 @@ export function startMonitorChannel(options: Options) {
     if (closed) return;
     const connection = net.createConnection(options.socketPath || monitorSocketPath(home));
     connection.setEncoding("utf8");
-    connection.setTimeout(5000, () => connection.destroy(new Error("Ryugi monitor handshake timed out")));
+    connection.setTimeout(5000, () => connection.destroy(new Error("Artideck monitor handshake timed out")));
     socket = connection;
     welcomed = false;
     subscribed.clear();
@@ -159,7 +159,7 @@ export function startMonitorChannel(options: Options) {
     });
     connection.on("data", (chunk) => {
       buffer += chunk.toString();
-      if (buffer.length > 4 * 1024 * 1024) { connection.destroy(new Error("Ryugi monitor frame too large")); return; }
+      if (buffer.length > 4 * 1024 * 1024) { connection.destroy(new Error("Artideck monitor frame too large")); return; }
       for (let newline = buffer.indexOf("\n"); newline >= 0; newline = buffer.indexOf("\n")) {
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);

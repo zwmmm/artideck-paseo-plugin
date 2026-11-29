@@ -69,9 +69,9 @@ export function getPrivateRuntime() {
   const serverHome = path.join(runtimeDir, "state", "server");
   const runtimeHash = createHash("sha256").update(runtimeDir).digest("hex").slice(0, 16);
   const socketName = `hub-${createHash("sha256").update(serverHome).digest("hex").slice(0, 12)}.sock`;
-  let socketDir = path.join(os.tmpdir(), `paseo-ryugi-${runtimeHash}`);
+  let socketDir = path.join(os.tmpdir(), `paseo-artideck-${runtimeHash}`);
   if (Buffer.byteLength(path.join(socketDir, socketName)) >= 104) {
-    socketDir = path.join("/tmp", `paseo-ryugi-${process.getuid?.() ?? 0}-${runtimeHash}`);
+    socketDir = path.join("/tmp", `paseo-artideck-${process.getuid?.() ?? 0}-${runtimeHash}`);
   }
   const socketPath = path.join(socketDir, socketName);
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RYUGI_")));

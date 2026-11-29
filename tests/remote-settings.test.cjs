@@ -34,18 +34,18 @@ test("密码与隧道控件在加载时可见，密码加载后可编辑并自�
     if (name === "@getpaseo/plugin/client") return {
       ...load.call(this, name, ...args),
       useRpc: (contract) => async () => {
-        if (contract.name === "ryugi.start-tunnel") {
+        if (contract.name === "artideck.start-tunnel") {
           starts++;
           onStatus({ active: true });
           return { url: "https://fixture.trycloudflare.com/" };
         }
-        assert.equal(contract.name, "ryugi.stop-tunnel");
+        assert.equal(contract.name, "artideck.stop-tunnel");
         stops++;
         onStatus({ active: false });
         return { stopped: true };
       },
       useSubscription: (contract, _input, callback) => {
-        assert.equal(contract.name, "ryugi.tunnel-status");
+        assert.equal(contract.name, "artideck.tunnel-status");
         onStatus = callback;
         return { status: "live" };
       },

@@ -1,16 +1,15 @@
 import path from "node:path";
-import { readFile } from "node:fs/promises";
 import { URL } from "node:url";
 import { remoteAccessSettings, remoteArtifactRpc, startTunnelRpc, stopTunnelRpc, tunnelStatus } from "./shared/remoteAccess.js";
 import { createLocalProbe, createQuickTunnel } from "./server/quickTunnel.js";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { sessionDataRpc, workspaceChanges } from "./shared/contracts.js";
 import { browserChanges, browserSettings, defaultArtifactBrowser } from "./shared/browserSettings.js";
-import { realRyugiBridge } from "./server/realRyugiBridge.js";
+import { realArtideckBridge } from "./server/realArtideckBridge.js";
 import { createMonitorSessions } from "./server/monitorSessions.js";
 import { getPrivateRuntime } from "./server/privateRuntime.js";
 import { registerRuntimeUpdates } from "./server/runtimeUpdate.js";
-import { ryugiInstructions, createRyugiTool } from "./server/workflowIntegration.js";
+import { artideckInstructions, createArtideckTool } from "./server/workflowIntegration.js";
 import { watchArtifacts } from "./server/watchArtifacts.js";
 
 export default function contribute(server: PluginServerContext) {
@@ -48,7 +47,7 @@ export default function contribute(server: PluginServerContext) {
     if (signal.aborted) return;
     const unsubscribe = tunnel.subscribe((active) => {
       void push({ active }).catch((error) => {
-        if (!signal.aborted) console.error("[Ryugi] 隧道状态推送失败", error);
+        if (!signal.aborted) console.error("[Artideck] 隧道状态推送失败", error);
       });
     });
     try {
@@ -69,7 +68,7 @@ export default function contribute(server: PluginServerContext) {
     if (!ws) throw new Error("工作区不可用");
     if (signal.aborted) return;
     const stop = watchArtifacts(runtime.getProjectDir(ws.workspaceDirectory || ws.projectRootPath), () => {
-      void push({ changed: true }).catch((error) => console.error("[Ryugi] 推送失败", error));
+      void push({ changed: true }).catch((error) => console.error("[Artideck] 推送失败", error));
     });
     await new Promise<void>((resolve) => {
       signal.addEventListener("abort", () => { stop(); resolve(); }, { once: true });
@@ -93,7 +92,7 @@ export default function contribute(server: PluginServerContext) {
       cursor = page.hasOlder && page.startCursor ? page.startCursor : undefined;
     } while (cursor);
     const projectDir = runtime.getProjectDir(ws.workspaceDirectory || ws.projectRootPath);
-    const artifacts = await realRyugiBridge.sessionArtifacts(projectDir, [...texts, ...((openedArtifacts.get(agentId) || []).map(({ url }) => url))]);
+    const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [...texts, ...((openedArtifacts.get(agentId) || []).map(({ url }) => url))]);
     if (!disposed) monitors.bind(agentId, workspaceId, artifacts.map(({ artifact }) => ({ project: projectDir, artifact })), paseo);
     return { artifacts };
   };
@@ -113,18 +112,13 @@ export default function contribute(server: PluginServerContext) {
   }
   server.handle(startTunnelRpc, () => openTunnel(async () => {
     const projectDir = runtime.getProjectDir(runtime.runtimeDir);
-    const local = new URL(await realRyugiBridge.startUrl(projectDir));
+    const local = new URL(await realArtideckBridge.startUrl(projectDir));
     return new URL("/", local).href;
   }));
-  server.handle(remoteArtifactRpc, ({ url }) => openTunnel(async () => {
-    const local = URL.parse(url);
-    const info = JSON.parse(await readFile(path.join(runtime.serverHome, "server-info"), "utf8"));
-    const ryugi = typeof info.url === "string" ? URL.parse(info.url) : null;
-    if (!local || !ryugi?.port || local.port !== ryugi.port) {
-      throw new Error("Artideck 服务端口已变更，请刷新会话工件入口。");
-    }
-    return local.href;
-  }));
+  server.handle(remoteArtifactRpc, async ({ url }) => {
+    const tunneled = await tunnel.resolve(url);
+    return { url: tunneled ?? url };
+  });
   const refresh = (agentId: string, workspaceId: string | null, context: PluginHandlerContext) => {
     if (workspaceId && !disposed) void sessionData({ agentId, workspaceId }, context).catch((error) => console.error("[Artideck] monitor 绑定失败", error));
   };
@@ -138,14 +132,14 @@ export default function contribute(server: PluginServerContext) {
     const sessionRuntime = getPrivateRuntime();
     const projectDir = sessionRuntime.getProjectDir(ws.workspaceDirectory || ws.projectRootPath);
     setTimeout(() => refresh(request.agentId, request.workspaceId, context), 0);
-    const tool = createRyugiTool(sessionRuntime, projectDir, async (output) => {
-      const artifacts = await realRyugiBridge.sessionArtifacts(projectDir, [output]);
+    const tool = createArtideckTool(sessionRuntime, projectDir, async (output) => {
+      const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [output]);
       const existing = openedArtifacts.get(request.agentId) || [];
       const merged = [...new Map([...existing, ...artifacts].map((a) => [a.artifact, a])).values()];
       openedArtifacts.set(request.agentId, merged);
       if (!disposed) monitors.bind(request.agentId, request.workspaceId!, merged.map(({ artifact }) => ({ project: projectDir, artifact })), context.paseo);
     });
-    return { ...request, tools: [...request.tools, tool], appendSystemPrompt: [...(request.appendSystemPrompt || []), ryugiInstructions(sessionRuntime, projectDir, request.cwd)] };
+    return { ...request, tools: [...request.tools, tool], appendSystemPrompt: [...(request.appendSystemPrompt || []), artideckInstructions(sessionRuntime, projectDir, request.cwd)] };
   });
   return async () => { disposed = true; stopRuntimeUpdates(); localProbe.close(); tunnel.stop(); await unsubscribeRemote(); removeTurnHook(); removeArchiveHook(); removeOpenHook(); monitors.close(); };
 }

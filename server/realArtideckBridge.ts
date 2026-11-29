@@ -10,7 +10,7 @@ import { artifactTypes } from "../shared/artifacts.js";
 const execFileAsync = promisify(execFile);
 
 type Artifact = { artifact: string; url: string };
-export class RealRyugiBridge {
+export class RealArtideckBridge {
   constructor(private readonly cli?: string) {}
 
   private async run(args: string[]) {
@@ -21,7 +21,7 @@ export class RealRyugiBridge {
       ? await execFileAsync("node", [cli, ...args], options)
       : await execFileAsync(cli, args, options);
     const parsed = JSON.parse(result.stdout);
-    if (parsed.outcome !== "success") throw new Error(parsed.error?.message || "Ryugi 命令失败");
+    if (parsed.outcome !== "success") throw new Error(parsed.error?.message || "Artideck 命令失败");
     return parsed;
   }
 
@@ -64,4 +64,4 @@ export class RealRyugiBridge {
 
 }
 
-export const realRyugiBridge = new RealRyugiBridge();
+export const realArtideckBridge = new RealArtideckBridge();

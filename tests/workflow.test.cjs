@@ -3,16 +3,16 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { createRyugiTool, ryugiInstructions } = require('../server/workflowIntegration.ts');
+const { createArtideckTool, artideckInstructions } = require('../server/workflowIntegration.ts');
 
 test('私有工具保留 CLI 待处理结果，限制项目并强制后台/no-open', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ryugi-tool-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck-tool-'));
   try {
     const cliPath = path.join(dir, 'fake.cjs');
     fs.writeFileSync(cliPath, `console.log(JSON.stringify({args:process.argv.slice(2),home:process.env.RYUGI_SERVER_HOME}));process.exit(process.argv.includes('check')?4:0)`);
     const runtime = { cliPath, env: { ...process.env, RYUGI_SERVER_HOME: dir } };
     const starts = [];
-    const tool = createRyugiTool(runtime, dir, async (out) => starts.push(out));
+    const tool = createArtideckTool(runtime, dir, async (out) => starts.push(out));
     const context = { signal: new AbortController().signal };
     const result = await tool.execute({ args: ['start', '--artifact', 'document/test'] }, context);
     assert.equal(result.isError, false);
@@ -30,7 +30,7 @@ test('私有工具保留 CLI 待处理结果，限制项目并强制后台/no-op
 });
 
 test('full skills 使用私有绝对路径且注入会话工具，不改其他启动配置', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ryugi-skills-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck-skills-'));
   const Module = require('node:module');
   const originalLoad = Module._load;
   try {
@@ -39,7 +39,7 @@ test('full skills 使用私有绝对路径且注入会话工具，不改其他�
       fs.writeFileSync(path.join(dir, name, 'SKILL.md'), name);
     }
     const runtime = { runtimeDir: dir, skillsDir: dir, getProjectDir: () => '/private-project' };
-    const prompt = ryugiInstructions(runtime, '/private-project', '/source');
+    const prompt = artideckInstructions(runtime, '/private-project', '/source');
     assert.match(prompt, /using-adeck\/SKILL\.md/);
     assert.match(prompt, new RegExp(`adeck:brainstorming: ${path.join(dir, 'brainstorming', 'SKILL.md')}`));
     assert.match(prompt, /Never open, inspect or automate/);
@@ -56,7 +56,7 @@ test('full skills 使用私有绝对路径且注入会话工具，不改其他�
     let browserChanges;
     const cleanup = contribute({
       handle(contract, fn) {
-        if (contract.name === "ryugi.browser-changes") browserChanges = fn;
+        if (contract.name === "artideck.browser-changes") browserChanges = fn;
       },
       registerSettings(definition) {
         return {
@@ -81,7 +81,7 @@ test('full skills 使用私有绝对路径且注入会话工具，不改其他�
     const context = { paseo: { workspaces: { ref: () => ({ current: () => ({ workspaceDirectory: '/source' }) }) } } };
     const request = { purpose: 'interactive', agentId: 'a', workspaceId: 'w', cwd: '/source', tools: [{ name: 'existing' }], appendSystemPrompt: ['existing prompt'], env: { KEEP: 'yes' } };
     const updated = await hooks['agent.open.before']({ request }, context);
-    assert.deepEqual(updated.tools.map(t => t.name), ['existing', 'ryugi']);
+    assert.deepEqual(updated.tools.map(t => t.name), ['existing', 'artideck']);
     assert.equal(updated.appendSystemPrompt[0], 'existing prompt');
     assert.equal(updated.appendSystemPrompt[1], prompt);
     assert.equal(updated.env, request.env);
