@@ -4,26 +4,17 @@ import os from "node:os";
 import path from "node:path";
 
 const runtimePackages = ["artideck", "ryugi-artifacts"] as const;
-const entrySkills = ["using-adeck", "using-ryugi"] as const;
-const stageSkills = ["brainstorming", "artifacts", "executing-specs"] as const;
 export const stableVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 export const compareVersions = new Intl.Collator("en", { numeric: true }).compare;
 
 export function readRuntimeRelease(dir: string, version: string) {
-  const skillsDir = path.join(dir, "workflow", "skills");
   for (const pkgName of runtimePackages) {
     const packageDir = path.join(dir, "node_modules", pkgName);
     const cliPath = path.join(packageDir, "dist", "cli.cjs");
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8"));
       if (pkg.version !== version || !fs.statSync(cliPath).isFile()) continue;
-      const hasEntry = entrySkills.some((skill) => {
-        try { return fs.statSync(path.join(skillsDir, skill, "SKILL.md")).isFile(); } catch { return false; }
-      });
-      if (!hasEntry || !stageSkills.every((skill) => fs.statSync(path.join(skillsDir, skill, "SKILL.md")).isFile())) {
-        continue;
-      }
-      return { version, cliPath, skillsDir };
+      return { version, cliPath, skillsDir: path.join(dir, "workflow", "skills") };
     } catch {}
   }
   throw new Error("Artideck release is incomplete or has a version mismatch");

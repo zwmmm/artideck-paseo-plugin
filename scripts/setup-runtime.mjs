@@ -9,8 +9,6 @@ export const ARTIDECK_PACKAGE = "artideck";
 export const ARTIDECK_REPOSITORY = "https://github.com/Innei/artideck.git";
 const npmRegistry = "--registry=https://registry.npmjs.org/";
 const stableVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
-const entrySkills = ["using-adeck", "using-ryugi"];
-const stageSkills = ["brainstorming", "artifacts", "executing-specs"];
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
@@ -75,15 +73,6 @@ export function setupRuntime({
   }
   if (!commit || (expectedCommit && commit !== expectedCommit)) {
     throw new Error(`Artideck workflow commit 不匹配：${commit}`);
-  }
-  const hasEntry = entrySkills.some((name) => {
-    const skill = path.join(workflowDir, "skills", name, "SKILL.md");
-    return fs.existsSync(skill) && fs.statSync(skill).isFile();
-  });
-  if (!hasEntry) throw new Error("Artideck workflow 缺少 using-adeck skill");
-  for (const name of stageSkills) {
-    const skill = path.join(workflowDir, "skills", name, "SKILL.md");
-    if (!fs.existsSync(skill) || !fs.statSync(skill).isFile()) throw new Error(`Artideck workflow 缺少 ${name} skill`);
   }
   fs.writeFileSync(path.join(runtimeDir, "runtime.json"), `${JSON.stringify({ package: ARTIDECK_PACKAGE, version, workflowCommit: commit }, null, 2)}\n`);
   return runtimeDir;

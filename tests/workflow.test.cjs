@@ -29,6 +29,21 @@ test('私有工具保留 CLI 待处理结果，限制项目并强制后台/no-op
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('route 入口 skill 使用 adeck 前缀并注入会话工具', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck-route-skills-'));
+  try {
+    for (const name of ['route', 'brainstorming', 'artifacts', 'executing-specs']) {
+      fs.mkdirSync(path.join(dir, name));
+      fs.writeFileSync(path.join(dir, name, 'SKILL.md'), name);
+    }
+    const runtime = { runtimeDir: dir, skillsDir: dir, getProjectDir: () => '/private-project' };
+    const prompt = artideckInstructions(runtime, '/private-project', '/source');
+    assert.match(prompt, /route\/SKILL\.md/);
+    assert.match(prompt, new RegExp(`adeck:route: ${path.join(dir, 'route', 'SKILL.md')}`));
+    assert.match(prompt, new RegExp(`adeck:brainstorming: ${path.join(dir, 'brainstorming', 'SKILL.md')}`));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('full skills 使用私有绝对路径且注入会话工具，不改其他启动配置', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck-skills-'));
   const Module = require('node:module');

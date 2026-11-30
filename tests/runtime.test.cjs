@@ -68,9 +68,6 @@ test("专用运行时使用底层 CLI 和隔离服务状态，不改变当前进
     fs.writeFileSync(path.join(dir, "node_modules/artideck/package.json"), JSON.stringify({ version: "0.0.0" }));
     assert.throws(getPrivateRuntime, /npm run setup:runtime/);
     fixture(dir);
-    fs.rmSync(path.join(dir, "workflow/skills/artifacts/SKILL.md"));
-    assert.throws(getPrivateRuntime, /未就绪/);
-    fixture(dir);
     fs.writeFileSync(path.join(dir, "runtime.json"), JSON.stringify({ workflowCommit: "other" }));
     assert.throws(getPrivateRuntime, /未就绪/);
   } finally {
@@ -91,6 +88,20 @@ test("兼容旧版 ryugi-artifacts 与 using-ryugi 运行时布局", () => {
     fixture(dir, { packageName: "ryugi-artifacts", entrySkill: "using-ryugi", version: "1.108.1" });
     const release = readRuntimeRelease(dir, "1.108.1");
     assert.equal(release.cliPath, path.join(dir, "node_modules/ryugi-artifacts/dist/cli.cjs"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("运行时校验只认版本号，不依赖 skill 布局", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-version-only-"));
+  try {
+    fixture(dir, { entrySkill: "route", version: "1.121.0" });
+    fs.rmSync(path.join(dir, "workflow", "skills"), { recursive: true, force: true });
+    const release = readRuntimeRelease(dir, "1.121.0");
+    assert.equal(release.version, "1.121.0");
+    assert.equal(release.cliPath, path.join(dir, "node_modules/artideck/dist/cli.cjs"));
+    assert.equal(release.skillsDir, path.join(dir, "workflow/skills"));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -149,8 +160,6 @@ test("动态解析并安装最新稳定版 artideck，禁用 npm scripts/git hoo
       version: FIXTURE_VERSION,
       workflowCommit: FIXTURE_COMMIT,
     });
-    fs.rmSync(path.join(dir, "workflow/skills/artifacts/SKILL.md"));
-    assert.throws(() => setupRuntime({ runtimeDir: dir, run }), /缺少 artifacts skill/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

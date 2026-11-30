@@ -12,8 +12,8 @@ const commands = new Set(["start", "check", "get", "comment", "changes", "scene"
 
 export function artideckInstructions(runtime: Runtime, projectDir: string, cwd: string) {
   const skills = fs.readdirSync(runtime.skillsDir).filter((name) => fs.existsSync(path.join(runtime.skillsDir, name, "SKILL.md")));
-  const entrySkill = fs.existsSync(path.join(runtime.skillsDir, "using-adeck", "SKILL.md")) ? "using-adeck" : "using-ryugi";
-  const skillPrefix = entrySkill === "using-adeck" ? "adeck" : "ryugi";
+  const entrySkill = ["route", "using-adeck", "using-ryugi"].find((name) => fs.existsSync(path.join(runtime.skillsDir, name, "SKILL.md"))) ?? "using-adeck";
+  const skillPrefix = entrySkill === "using-ryugi" ? "ryugi" : "adeck";
   return [
     "Artideck (formerly Ryugi) is built into this Paseo session. It is a local artifact tool, not an external MCP service. Use the artideck tool supplied in this session for artifact CLI operations.",
     `At the start of each conversation, read ${entrySkill}/SKILL.md and follow its task routing, then read the stage skills it selects. The user does not need to mention Artideck or Ryugi: new requirements, design, implementation and debugging enter the appropriate workflow automatically. Plain questions and read-only checks need no workflow skill, as defined upstream. The full workflow is available at the absolute paths below; read files directly instead of relying on a globally installed Skill tool. Resolve referenced files relative to each skill directory.`,
