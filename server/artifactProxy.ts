@@ -3,8 +3,11 @@ import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, 
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { URL } from "node:url";
 import { once } from "node:events";
-import { json } from "node:stream/consumers";
+import { buffer, json } from "node:stream/consumers";
+import { gzip } from "node:zlib";
+import { promisify } from "node:util";
 
+const gzipAsync = promisify(gzip);
 const loginPath = "/__paseo_artideck/login";
 const sessionCookie = "__Host-artideck-remote";
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -37,13 +40,12 @@ function promptForPassword(res: ServerResponse, next: string, wrong = false) {
 </html>`);
 }
 
-export async function startArtifactProxy(target: URL, publicOrigin: () => string | undefined, password: string) {
+export async function startArtifactProxy(target: URL, publicOrigin: () => string | undefined, password: string | undefined, incomingHost = target.host) {
   const port = Number(target.port);
   const sockets = new Set<Socket>();
-  if (!password) throw new Error("Artideck remote access requires a password");
-  const expectedPassword = digest(password);
+  const expectedPassword = password === undefined ? undefined : digest(password);
   const session = `${sessionCookie}=${randomBytes(32).toString("base64url")}`;
-  const authorized = (req: IncomingMessage) => req.headers.cookie?.split(/;\s*/).includes(session);
+  const authorized = (req: IncomingMessage) => expectedPassword === undefined || req.headers.cookie?.split(/;\s*/).includes(session);
 
   async function signIn(req: IncomingMessage, res: ServerResponse, origin: string, next: string) {
     if (req.headers.origin !== origin || req.headers["content-type"]?.split(";")[0] !== "application/x-www-form-urlencoded") {
@@ -63,7 +65,7 @@ export async function startArtifactProxy(target: URL, publicOrigin: () => string
         if (body.length > 8192) { res.writeHead(413).end(); return; }
       }
       const value = new URLSearchParams(body).get("password") ?? "";
-      if (!timingSafeEqual(digest(value), expectedPassword)) { promptForPassword(res, next, true); return; }
+      if (!expectedPassword || !timingSafeEqual(digest(value), expectedPassword)) { promptForPassword(res, next, true); return; }
       res.writeHead(303, {
         Location: location.href,
         "Cache-Control": "no-store",
@@ -75,7 +77,8 @@ export async function startArtifactProxy(target: URL, publicOrigin: () => string
   }
 
   function requestPath(req: IncomingMessage) {
-    if (req.headers.host !== target.host || !req.url?.startsWith("/") || req.url.startsWith("//")) return;
+    if (!expectedPassword && req.headers["tailscale-funnel-request"] !== undefined) return;
+    if (req.headers.host !== incomingHost || !req.url?.startsWith("/") || req.url.startsWith("//")) return;
     const path = URL.parse(req.url, target.origin);
     if (path?.origin === target.origin) return path;
   }
@@ -105,7 +108,7 @@ export async function startArtifactProxy(target: URL, publicOrigin: () => string
     const origin = publicOrigin();
     if (!path || !origin) { res.writeHead(403).end("Forbidden"); return; }
 
-    if (path.pathname === loginPath && req.method === "POST") {
+    if (expectedPassword && path.pathname === loginPath && req.method === "POST") {
       void signIn(req, res, origin, path.searchParams.get("next") ?? "/");
       return;
     }
@@ -123,6 +126,12 @@ export async function startArtifactProxy(target: URL, publicOrigin: () => string
     if (boardMetadata) upstreamHeaders["accept-encoding"] = "identity";
     const upstream = request({ hostname: "127.0.0.1", port, path: req.url, method: req.method, headers: upstreamHeaders }, (response) => {
       const headers: IncomingHttpHeaders = { ...response.headers, "cache-control": "private, no-store" };
+      // The viewer build serves content-hashed bundles and assets at the URL root.
+      const immutableViewerAsset = (req.method === "GET" || req.method === "HEAD")
+        && response.statusCode === 200 && !path.search && !headers["set-cookie"]
+        && /^\/[\w.-]+-[\w-]{8}\.(?:js|css|woff2?|png|svg|ico)$/.test(path.pathname)
+        && /^(?:(?:text|application)\/javascript|text\/css|font\/woff2?|image\/(?:png|svg\+xml|x-icon|vnd\.microsoft\.icon))(?:;|$)/i.test(headers["content-type"] ?? "");
+      if (immutableViewerAsset) headers["cache-control"] = "private, max-age=31536000, immutable";
       const redirect = headers.location && URL.parse(headers.location);
       if (redirect && redirect.protocol === "http:" && redirect.port === target.port
         && ["localhost", "127.0.0.1"].includes(redirect.hostname)) {
@@ -139,6 +148,34 @@ export async function startArtifactProxy(target: URL, publicOrigin: () => string
           res.writeHead(200, headers).end(JSON.stringify(metadata));
         }).catch(() => res.writeHead(502, { "Cache-Control": "no-store" }).end("Artideck preview metadata unavailable"));
         return;
+      }
+      const contentLength = Number(headers["content-length"]);
+      const viewerAsset = req.method === "GET" && response.statusCode === 200
+        && /^\/[\w.-]+\.(?:js|css)$/.test(path.pathname)
+        && /^(?:(?:text|application)\/javascript|text\/css)(?:;|$)/i.test(headers["content-type"] ?? "")
+        && contentLength > 0 && contentLength <= 2 * 1024 * 1024
+        && !headers["content-range"] && !headers["content-encoding"];
+      if (viewerAsset) {
+        const vary = headers.vary?.split(",").map((value) => value.trim()) ?? [];
+        if (!vary.some((value) => value === "*" || value.toLowerCase() === "accept-encoding")) {
+          headers.vary = [...vary, "Accept-Encoding"].join(", ");
+        }
+        const acceptsGzip = req.headers["accept-encoding"]?.split(",").some((value) => {
+          const [encoding, quality] = value.trim().toLowerCase().split(/\s*;\s*/);
+          return encoding === "gzip" && (quality === undefined || (quality.startsWith("q=") && Number(quality.slice(2)) > 0));
+        });
+        if (acceptsGzip) {
+          void buffer(response).then((body) => gzipAsync(body, { level: 4 })).then((compressed) => {
+            if (res.destroyed) return;
+            delete headers.etag;
+            headers["content-encoding"] = "gzip";
+            headers["content-length"] = String(compressed.length);
+            res.writeHead(200, headers).end(compressed);
+          }).catch(() => {
+            if (!res.destroyed) res.writeHead(502).end("Artideck asset unavailable");
+          });
+          return;
+        }
       }
       res.writeHead(response.statusCode ?? 502, headers);
       response.pipe(res);

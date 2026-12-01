@@ -14,6 +14,7 @@ test("密码与隧道控件在加载时可见，密码加载后可编辑并自�
   let onStatus;
   let stops = 0;
   let starts = 0;
+  const copies = [];
   const refs = [];
   let effects = [];
   let cleanups = [];
@@ -29,7 +30,7 @@ test("密码与隧道控件在加载时可见，密码加载后可编辑并自�
       useRef: (initial) => refs[refIndex++] ?? (refs[refIndex - 1] = { current: initial }),
       useEffect: (effect) => effects.push(effect),
     };
-    if (name === "@getpaseo/plugin/client/ui") return { SettingsCard: "Card", SettingsInput: "Input", SettingsAction: "Action" };
+    if (name === "@getpaseo/plugin/client/ui") return { SettingsCard: "Card", SettingsInput: "Input", SettingsAction: "Action", SettingsSelect: "Select", copyText: async (value) => copies.push(value) };
     if (name === "react-native") return { Text: "Text" };
     if (name === "@getpaseo/plugin/client") return {
       ...load.call(this, name, ...args),
@@ -57,15 +58,20 @@ test("密码与隧道控件在加载时可见，密码加载后可编辑并自�
   let Component;
   try { ({ RemoteAccessSettings: Component } = require("../client/RemoteAccessSettings.tsx")); }
   finally { Module._load = load; }
-  const render = () => {
+  const renderView = () => {
     cleanups.forEach((cleanup) => cleanup?.());
     effects = [];
     refIndex = 0;
     stateIndex = 0;
     const view = Component({ theme: { colors: { foreground: "#000" } } });
     cleanups = effects.map((effect) => effect());
+    return view;
+  };
+  const render = () => {
+    const view = renderView();
     assert.ok(Array.isArray(view.props.children), "settings shows input and tunnel control");
-    const [input, action] = view.props.children;
+    const [selector, input, action] = view.props.children;
+    assert.equal(selector.props.label, "remote.method");
     assert.equal(input.type, "Input");
     return { ...input.props, inputKey: input.key, action: action.props };
   };
@@ -127,5 +133,18 @@ test("密码与隧道控件在加载时可见，密码加载后可编辑并自�
   const recovery = Component({ theme: { colors: { foreground: "#000" } } }).props.children;
   assert.equal(recovery.props.error, "settings.loadFailed");
   assert.equal(recovery.props.actionLabel, "settings.retry");
+  settings = { ...initial, values: { password: "" } };
+  renderView().props.children[0].props.onValueChange("tailscale");
+  assert.deepEqual(saves.at(-1), { values: { password: "", method: "tailscale" }, revision: "1" });
+  settings = { ...settings, values: { password: "", method: "tailscale" } };
+  onStatus({ active: false });
+  const [selector, passwordInput, startAction] = renderView().props.children;
+  assert.equal(passwordInput, false);
+  assert.equal(startAction.props.disabled, false, "Tailscale 无需保存插件密码");
+  assert.equal(selector.props.value, "tailscale");
+  onStatus({ active: true, origin: "https://host.example.ts.net:8443" });
+  const copyAction = renderView().props.children[3];
+  await copyAction.props.onPress();
+  assert.deepEqual(copies, ["https://host.example.ts.net:8443"]);
   cleanups.forEach((cleanup) => cleanup?.());
 });

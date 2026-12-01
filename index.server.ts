@@ -1,6 +1,7 @@
 import path from "node:path";
 import { URL } from "node:url";
 import { remoteAccessSettings, remoteArtifactRpc, startTunnelRpc, stopTunnelRpc, tunnelStatus } from "./shared/remoteAccess.js";
+import { startTailscaleServe } from "./server/tailscaleServe.js";
 import { createLocalProbe, createQuickTunnel } from "./server/quickTunnel.js";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { sessionDataRpc, workspaceChanges } from "./shared/contracts.js";
@@ -36,6 +37,7 @@ export default function contribute(server: PluginServerContext) {
   const remoteSettings = server.registerSettings(remoteAccessSettings);
   const localProbe = createLocalProbe();
   const tunnel = createQuickTunnel(path.join(runtime.runtimeDir, "bin", process.platform === "win32" ? "cloudflared.exe" : "cloudflared"));
+  const startTailnet = (target: URL, controller: AbortController) => startTailscaleServe(target, controller);
   let tunnelGeneration = 0;
   const stopTunnel = () => {
     tunnelGeneration++;
@@ -45,8 +47,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(stopTunnelRpc, () => ({ stopped: stopTunnel() }));
   server.handle(tunnelStatus, async (_input, { push, signal }) => {
     if (signal.aborted) return;
-    const unsubscribe = tunnel.subscribe((active) => {
-      void push({ active }).catch((error) => {
+    const unsubscribe = tunnel.subscribe((active, origin) => {
+      void push({ active, origin }).catch((error) => {
         if (!signal.aborted) console.error("[Artideck] 隧道状态推送失败", error);
       });
     });
@@ -103,12 +105,13 @@ export default function contribute(server: PluginServerContext) {
   async function openTunnel(resolveUrl: () => Promise<string>) {
     const generation = tunnelGeneration;
     const settings = await remoteSettings.read();
-    if (settings.status !== "ready" || !settings.values.password) {
+    if (settings.status !== "ready" || (settings.values.method !== "tailscale" && !settings.values.password)) {
       throw new Error("请先在插件的「远程访问」里设置访问密码。");
     }
     const url = await resolveUrl();
     if (disposed || generation !== tunnelGeneration) throw new Error("Artideck tunnel was closed. Open it again to start a new tunnel.");
-    return { url: await tunnel.open(url, settings.values.password) };
+    const { method, password } = settings.values;
+    return { url: await tunnel.open(url, method === "tailscale" ? "" : password, method === "tailscale" ? startTailnet : undefined) };
   }
   server.handle(startTunnelRpc, () => openTunnel(async () => {
     const projectDir = runtime.getProjectDir(runtime.runtimeDir);

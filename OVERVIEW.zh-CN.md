@@ -2,13 +2,13 @@ Artideck Monitor 把 Artideck 工件接入 Paseo。你可以从创建工件的 A
 
 - **内置 Artideck 工作流。** 插件安装时准备独立的 Artideck 运行环境，并在 Paseo Agent 会话打开时提供工件工具和工作流技能，覆盖设计、实现、调试和验证。
 - **输入框上方的快捷入口。** 支持文档、画板、HTML、幻灯片、白板、验证报告、数据报告和分镜。当前会话有对应工件时才显示入口，可选用 Paseo 内置浏览器或系统默认浏览器打开。
-- **远程访问。** 设置访问密码并在插件设置中主动开启 TryCloudflare 隧道后，其他设备访问工件入口会自动切换为隧道地址（同一宿主端口共用一个临时域名）；未开启隧道时，其他设备直接使用正常本地地址，便于配合外部端口转发工具使用。
+- **远程访问。** 在插件设置中选择并开启带密码的 TryCloudflare 隧道或 Tailscale Serve。每次只运行一种方式。其他设备的工件入口会使用当前远程地址，关闭远程访问后恢复为本地地址。
 - **可折叠的反馈通知。** 评论、方案选择和答复会以简短摘要显示在会话时间线里。点开查看原始通知，再点一次收起。
 
 ### 使用条件
 
-Paseo 需要 0.17.3 或更新版本。运行 Paseo 守护进程的主机需要 Node.js 20.12 或更新版本、npm 和 Git。插件安装时会从 npm 下载最新稳定版 `artideck`，从 GitHub（`Innei/artideck`）获取对应版本标签的工作流，并为 macOS 和 Linux x64/arm64、Windows x64 下载和校验固定版本的 cloudflared。Artideck 和隧道在宿主上运行。
+Paseo 需要 0.17.3 或更新版本。运行 Paseo 守护进程的主机需要 Node.js 20.12 或更新版本、npm 和 Git。插件安装时会从 npm 下载最新稳定版 `artideck`，从 GitHub（`Innei/artideck`）获取对应版本标签的工作流，并为 macOS 和 Linux x64/arm64、Windows x64 下载和校验固定版本的 cloudflared。Tailscale Serve 要求宿主机安装 Tailscale 1.72.0 或更新版本，Tailnet 已启用 HTTPS 证书，并允许访问 TCP 8443 端口。
 
 ### 数据访问
 
-插件从宿主上的 Artideck 运行环境读取工件位置和反馈事件，将事件交给对应的 Paseo 会话。Agent 读取反馈后，结果可能随会话发给所配置的模型提供商。开启远程访问后，浏览器请求经 Cloudflare 转发到 Artideck 端口。访问密码可访问该端口上的页面和管理接口。本地工件页面无需云端账号。
+插件从宿主上的 Artideck 运行环境读取工件位置和反馈事件，将事件交给对应的 Paseo 会话。Agent 读取反馈后，结果可能随会话发给所配置的模型提供商。远程浏览器请求按所选方式经 Cloudflare 或 Tailnet 转发到 Artideck 端口。Cloudflare 使用插件访问密码，Tailscale Serve 使用 Tailnet 访问策略。两种方式均可访问该端口上的页面和管理接口。本地工件页面无需云端账号。

@@ -169,3 +169,105 @@ test("旧邮箱配置不会开启远程访问，密码由宿主保存", () => {
   assert.deepEqual(remoteAccessSettings.schema.parse({ email: "old@example.com" }), { password: "" });
   assert.deepEqual(remoteAccessSettings.schema.parse({ password: "my password" }), { password: "my password" });
 });
+
+test("切换远程访问方式会撤销旧连接和旧地址", async (t) => {
+  const { createQuickTunnel } = require("../server/quickTunnel.ts");
+  const tunnel = createQuickTunnel("unused-cloudflared");
+  t.after(() => tunnel.stop());
+  const stopped = [];
+  const start = (name) => async (_target, controller) => {
+    controller.signal.addEventListener("abort", () => stopped.push(name), { once: true });
+    return "https://" + name + ".test";
+  };
+  const cloud = start("cloudflare");
+  const tailnet = start("tailscale");
+  const local = "http://localhost:27523/document/one?view=full#section";
+  await tunnel.open(local, "secret", cloud);
+  const second = "http://localhost:27524/document/two";
+  assert.equal(await tunnel.open(second, "secret", tailnet), "https://tailscale.test/document/two");
+  assert.deepEqual(stopped, ["cloudflare"]);
+  assert.equal(await tunnel.resolve(local), undefined);
+  assert.equal(await tunnel.resolve(second), "https://tailscale.test/document/two");
+  assert.equal(await tunnel.open(local, "secret", cloud), "https://cloudflare.test/document/one?view=full#section");
+  assert.deepEqual(stopped, ["cloudflare", "tailscale"]);
+  assert.equal(await tunnel.resolve(second), undefined);
+});
+
+test("Tailscale 压缩页面脚本和样式，保留资源内容和缓存策略", (t) => {
+  return verifyViewerAssets(t, "https://host.example.ts.net:8443");
+});
+
+test("Cloudflare 登录后复用静态资源压缩和私有缓存", (t) => {
+  return verifyViewerAssets(t, "https://unit-test.trycloudflare.com", "private + pass");
+});
+
+async function verifyViewerAssets(t, origin, password) {
+  const { buffer } = require("node:stream/consumers");
+  const { gunzipSync } = require("node:zlib");
+  const content = "const artideck = 'fixture';\n".repeat(1000);
+  const upstream = createServer((req, res) => {
+    const pathname = new URL(req.url, "http://localhost").pathname;
+    const contentTypes = { css: "text/css", woff2: "font/woff2", png: "image/png", html: "text/html" };
+    const contentType = contentTypes[pathname.split(".").at(-1)] ?? "text/javascript";
+    const status = pathname.startsWith("/missing-") ? 404 : 200;
+    res.writeHead(status, { "Content-Type": contentType, "Content-Length": Buffer.byteLength(content) }).end(content);
+  });
+  upstream.listen(0, "127.0.0.1");
+  await once(upstream, "listening");
+  t.after(() => upstream.close());
+  const target = new URL("http://localhost:" + upstream.address().port);
+  const host = password ? target.host : new URL(origin).host;
+  const proxy = await startArtifactProxy(target, () => origin, password, host);
+  t.after(() => proxy.close());
+  let cookie;
+  const request = (path, { method = "GET", headers, body } = {}) => new Promise((resolve, reject) => {
+    const req = httpRequest(proxy.url + path, { method, headers: { Host: host, ...headers } }, async (res) => {
+      try {
+        resolve({ status: res.statusCode, headers: res.headers, body: await buffer(res) });
+      } catch (error) {
+        reject(error);
+      }
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+  const get = (path, encoding) => request(path, {
+    headers: cookie ? { "Accept-Encoding": encoding, Cookie: cookie } : { "Accept-Encoding": encoding },
+  });
+  if (password) {
+    const denied = await get("/route-i3jkzu-i.js", "gzip");
+    assert.equal(denied.status, 401);
+    assert.equal(denied.headers["cache-control"], "no-store");
+    assert.equal(denied.headers["content-encoding"], undefined);
+    const login = await request("/__paseo_artideck/login", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ password }).toString(),
+    });
+    assert.equal(login.status, 303);
+    assert.equal(login.headers["cache-control"], "no-store");
+    cookie = login.headers["set-cookie"][0].split(";")[0];
+  }
+  const compressed = await get("/index.js", "gzip, deflate, br");
+  assert.equal(compressed.headers["content-encoding"], "gzip");
+  assert.equal(Number(compressed.headers["content-length"]), compressed.body.length);
+  assert.equal(compressed.headers.vary, "Accept-Encoding");
+  assert.equal(compressed.headers["cache-control"], "private, no-store");
+  assert.equal(gunzipSync(compressed.body).toString(), content);
+  assert.ok(compressed.body.length < content.length / 2);
+  for (const path of ["/route-i3jkzu-i.js", "/ArtboardLayout-DLyi-yDq.css", "/GeistMono-BoRIzn25.woff2", "/app-icon-CEU9ZLB-.png"]) {
+    const asset = await get(path, "gzip;q=0");
+    assert.equal(asset.headers["cache-control"], "private, max-age=31536000, immutable");
+    assert.equal(asset.body.toString(), content);
+  }
+  for (const path of [
+    "/index2.css", "/preview-AbCd1234.js?key=test", "/c/workspace/route-i3jkzu-i.js",
+    "/api/route-i3jkzu-i.js", "/page-AbCd1234.html", "/missing-AbCd1234.js",
+  ]) {
+    assert.equal((await get(path, "gzip;q=0")).headers["cache-control"], "private, no-store");
+  }
+  for (const response of [await get("/index.js", "gzip;q=0"), await get("/c/workspace/asset.js", "gzip")]) {
+    assert.equal(response.headers["content-encoding"], undefined);
+    assert.equal(response.body.toString(), content);
+  }
+}

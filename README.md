@@ -39,7 +39,7 @@ paseo plugin install git:zwmmm/artideck-paseo-plugin
 
 ## 跨设备访问
 
-在会话宿主打开 **Paseo → 设置 → 插件 → Artideck Monitor** 的设置，在「远程访问」区块输入访问密码并主动开启隧道。隧道不会从会话工件入口自动开启。
+在会话宿主打开 **Paseo → 设置 → 插件 → Artideck Monitor** 的设置，在「远程访问」区块选择访问方式并主动开启。Cloudflare 隧道需先设置访问密码。隧道不会从会话工件入口自动开启。
 
 | 操作 | 结果 |
 | --- | --- |
@@ -48,7 +48,11 @@ paseo plugin install git:zwmmm/artideck-paseo-plugin
 | **在设置页关闭隧道** | 已有隧道链接失效，访问密码保留。之后其他设备点击工件入口恢复为正常本地地址。 |
 | **更改或清空密码** | 更改密码会结束现有隧道。清空密码会关闭当前隧道。 |
 
-远程请求经 Cloudflare 转发。访问密码适用于整个 Artideck 主端口，包括主页、其他会话的工件、内嵌资源、HTTP API（含管理接口）和 WebSocket。
+Cloudflare 隧道的访问密码适用于整个 Artideck 主端口，包括主页、其他会话的工件、内嵌资源、HTTP API（含管理接口）和 WebSocket。
+
+在「访问方式」选择 **Tailscale Serve** 可以改用 Tailnet 内的 HTTPS 地址。目标宿主机需安装并连接 Tailscale 1.72.0 或更新版本，Tailnet 需启用 HTTPS 证书，访问策略需放行目标机 TCP 8443。开启后复制设置页显示的完整地址，在已连接同一 Tailnet 且获准访问的电脑或手机浏览器中直接打开。Tailscale Serve 使用 Tailnet 访问控制，无需输入插件密码。
+
+Cloudflare 隧道与 Tailscale Serve 每次只运行一种。切换访问方式会关闭当前转发，选中后手动开启新方式。
 
 ## 本地开发
 

@@ -43,13 +43,24 @@ export function createLocalProbe() {
 
 const tunnelUrl = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/;
 
-export function createQuickTunnel(binary: string) {
-  type Tunnel = { password: string; ready: Promise<string>; stop(): void };
-  const tunnels = new Map<string, Tunnel>();
-  const listeners = new Set<(active: boolean) => void>();
+type TunnelStarter = (target: URL, controller: AbortController, password: string) => Promise<string>;
 
-  function notify(active: boolean) {
-    for (const listener of listeners) listener(active);
+export function createQuickTunnel(binary: string) {
+  const cloudflare: TunnelStarter = async (target, controller, password) => {
+    if (!password) throw new Error("Artideck remote access requires a password");
+    return startTunnel(binary, target, controller, password);
+  };
+  type Tunnel = { password: string; ready: Promise<string>; origin?: string; stop(): void };
+  const tunnels = new Map<string, Tunnel>();
+  const listeners = new Set<(active: boolean, origin?: string) => void>();
+  let activeStarter: TunnelStarter | undefined;
+
+  function notify() {
+    for (const listener of listeners) listener(tunnels.size > 0, getOrigin());
+  }
+
+  function getOrigin() {
+    return activeStarter !== cloudflare ? tunnels.values().next().value?.origin : undefined;
   }
 
   function stop() {
@@ -57,7 +68,7 @@ export function createQuickTunnel(binary: string) {
     const running = [...tunnels.values()];
     tunnels.clear();
     for (const tunnel of running) tunnel.stop();
-    notify(false);
+    notify();
     return true;
   }
 
@@ -68,32 +79,38 @@ export function createQuickTunnel(binary: string) {
     return local;
   }
 
-  async function open(localUrl: string, password: string) {
+  async function open(localUrl: string, password: string, start = cloudflare) {
     const local = parseLocalUrl(localUrl);
     const port = local.port;
+    if (activeStarter !== start || (start !== cloudflare && !tunnels.has(port))) stop();
+    activeStarter = start;
     let current = tunnels.get(port);
     if (!current || current.password !== password) {
       const controller = new AbortController();
       const target = new URL(`http://localhost:${port}`);
       const started: Tunnel = {
         password,
-        ready: startTunnel(binary, target, controller, password),
+        ready: start(target, controller, password),
         stop: () => controller.abort(),
       };
       controller.signal.addEventListener("abort", () => {
         if (tunnels.get(port) !== started) return;
         tunnels.delete(port);
-        if (!tunnels.size) notify(false);
+        if (!tunnels.size) notify();
       }, { once: true });
       void started.ready.catch(() => started.stop());
       const first = tunnels.size === 0;
       tunnels.set(port, started);
       current?.stop();
-      if (first) notify(true);
+      if (first) notify();
       current = started;
     }
     const origin = await current.ready;
     if (tunnels.get(port) !== current) throw new Error("Artideck tunnel connection changed. Try opening the artifact again.");
+    if (start !== cloudflare && current.origin !== origin) {
+      current.origin = origin;
+      notify();
+    }
     return origin + local.pathname + local.search + local.hash;
   }
 
@@ -110,9 +127,9 @@ export function createQuickTunnel(binary: string) {
     open,
     resolve,
     stop,
-    subscribe(listener: (active: boolean) => void) {
+    subscribe(listener: (active: boolean, origin?: string) => void) {
       listeners.add(listener);
-      listener(tunnels.size > 0);
+      listener(tunnels.size > 0, getOrigin());
       return () => { listeners.delete(listener); };
     },
   };

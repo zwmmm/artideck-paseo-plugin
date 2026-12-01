@@ -1,5 +1,5 @@
 import { useRpc, useSettings, useSubscription, useTranslation } from "@getpaseo/plugin/client";
-import { SettingsAction, SettingsCard, SettingsInput } from "@getpaseo/plugin/client/ui";
+import { copyText, SettingsAction, SettingsCard, SettingsInput, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState } from "react";
 import { remoteAccessSettings, remotePassword, startTunnelRpc, stopTunnelRpc, tunnelStatus } from "../shared/remoteAccess.js";
 import { messages } from "./messages.js";
@@ -9,10 +9,11 @@ export function RemoteAccessSettings() {
   const { t } = useTranslation(messages);
   const startTunnel = useRpc(startTunnelRpc);
   const stopTunnel = useRpc(stopTunnelRpc);
-  const [active, setActive] = useState<boolean>();
+  const [status, setStatus] = useState<{ active: boolean; origin?: string }>();
+  const active = status?.active;
   const [pending, setPending] = useState<"start" | "stop">();
-  const [actionError, setActionError] = useState<"remote.startFailed" | "remote.stopFailed">();
-  const subscription = useSubscription(tunnelStatus, {}, ({ active }) => setActive(active));
+  const [actionError, setActionError] = useState<string>();
+  const subscription = useSubscription(tunnelStatus, {}, setStatus);
   const [draft, setDraft] = useState<{ password: string; revision: string }>();
   const attempted = useRef<typeof draft>(undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -20,6 +21,8 @@ export function RemoteAccessSettings() {
   const saveError = settings.saveError ? t("settings.saveFailed") : undefined;
   const revision = settings.status === "ready" ? settings.revision : undefined;
   const savedPassword = settings.status === "ready" ? settings.values.password : undefined;
+  const method = settings.status === "ready" ? settings.values.method : undefined;
+  const tailscale = method === "tailscale";
   const valid = !draft || remotePassword.safeParse(draft.password).success;
 
   useEffect(() => {
@@ -30,11 +33,11 @@ export function RemoteAccessSettings() {
     // Let the final edit save even when the user immediately leaves this settings screen.
     timer.current = setTimeout(() => {
       attempted.current = draft;
-      void save({ password: draft.password }, draft.revision).then((saved) => {
+      void save({ password: draft.password, ...(method ? { method } : {}) }, draft.revision).then((saved) => {
         if (saved) setDraft((current) => current === draft ? undefined : current);
       });
     }, 400);
-  }, [draft, revision, save, savedPassword, saving, valid]);
+  }, [draft, method, revision, save, savedPassword, saving, valid]);
   const loading = settings.status === "loading";
   if (!loading && settings.status !== "ready") {
     const invalid = settings.status === "invalid";
@@ -51,18 +54,35 @@ export function RemoteAccessSettings() {
     );
   }
   const tunnelError = subscription.status === "error" || subscription.status === "closed";
-  const passwordReady = Boolean(savedPassword) && !saving && (!draft || draft.password === savedPassword);
+  const passwordReady = tailscale || (Boolean(savedPassword) && (!draft || draft.password === savedPassword));
   const tunnelHint = pending === "start" ? "remote.startingTunnel"
     : pending === "stop" ? "remote.stoppingTunnel"
     : loading ? "settings.loading"
     : active === undefined ? "remote.checkingTunnel"
     : active ? "remote.tunnelActive"
     : !passwordReady ? "remote.passwordRequired"
-    : "remote.tunnelIdle";
-  const tunnelDisabled = loading || active === undefined || Boolean(pending) || tunnelError || (!active && !passwordReady);
+    : tailscale ? "remote.tailscaleIdle" : "remote.tunnelIdle";
+  const tunnelDisabled = loading || active === undefined || Boolean(pending) || saving || tunnelError || (!active && !passwordReady);
   return (
     <SettingsCard>
-      <SettingsInput
+      <SettingsSelect
+        label={t("remote.method")}
+        value={method ?? "cloudflare"}
+        options={[
+          { value: "cloudflare", label: t("remote.cloudflare") },
+          { value: "tailscale", label: t("remote.tailscale") },
+        ]}
+        disabled={loading || saving || Boolean(pending)}
+        error={saveError}
+        onValueChange={(method) => {
+          if (settings.status !== "ready" || method === (settings.values.method ?? "cloudflare")) return;
+          clearTimeout(timer.current);
+          setDraft(undefined);
+          setActionError(undefined);
+          void save({ ...settings.values, method }, settings.revision);
+        }}
+      />
+      {!tailscale && <SettingsInput
         key={settings.status}
         label={t("remote.password")}
         hint={t("remote.hint")}
@@ -77,12 +97,12 @@ export function RemoteAccessSettings() {
           }));
         }}
         secureTextEntry
-      />
+      />}
       <SettingsAction
-        label={t("remote.tunnel")}
+        label={t(tailscale ? "remote.tailscale" : "remote.tunnel")}
         actionLabel={t(active ? "remote.stop" : "remote.start")}
         hint={tunnelError ? undefined : t(tunnelHint)}
-        error={tunnelError ? t("remote.tunnelUnavailable") : actionError ? t(actionError) : undefined}
+        error={tunnelError ? t("remote.tunnelUnavailable") : actionError}
         disabled={tunnelDisabled}
         onPress={async () => {
           if (tunnelDisabled) return;
@@ -91,13 +111,28 @@ export function RemoteAccessSettings() {
           try {
             if (active) await stopTunnel({});
             else await startTunnel({});
-          } catch {
-            setActionError(active ? "remote.stopFailed" : "remote.startFailed");
+          } catch (error) {
+            setActionError(!active && tailscale && error instanceof Error
+              ? error.message
+              : t(active ? "remote.stopFailed" : "remote.startFailed"));
           } finally {
             setPending(undefined);
           }
         }}
       />
+      {tailscale && status?.origin && (
+        <SettingsAction
+          label={t("remote.address")}
+          hint={status.origin}
+          actionLabel={t("remote.copy")}
+          onPress={async () => {
+            if (!status.origin) return;
+            setActionError(undefined);
+            try { await copyText(status.origin); }
+            catch { setActionError(t("remote.copyFailed")); }
+          }}
+        />
+      )}
     </SettingsCard>
   );
 }
