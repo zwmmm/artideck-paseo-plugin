@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,22 +8,22 @@ import { setupCloudflared } from "./setup-cloudflared.mjs";
 
 export const ARTIDECK_PACKAGE = "artideck";
 export const ARTIDECK_REPOSITORY = "https://github.com/Innei/artideck.git";
+const workflowCommit = "b29b7dae01c118718093d40426aaefa1967b3516";
+const runtimeManifestDir = new URL("./runtime/", import.meta.url);
 const npmRegistry = "--registry=https://registry.npmjs.org/";
-const stableVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; }
 }
 
-function readInstalledVersion(runtimeDir) {
+function packageReady(runtimeDir, version) {
   const packageDir = path.join(runtimeDir, "node_modules", ARTIDECK_PACKAGE);
   const cliPath = path.join(packageDir, "dist", "cli.cjs");
   const pkg = readJson(path.join(packageDir, "package.json"));
-  if (!pkg || typeof pkg.version !== "string" || !stableVersion.test(pkg.version)) return undefined;
+  if (pkg?.version !== version) return false;
   try {
-    if (!fs.statSync(cliPath).isFile()) return undefined;
-  } catch { return undefined; }
-  return pkg.version;
+    return fs.statSync(cliPath).isFile();
+  } catch { return false; }
 }
 
 export function setupRuntime({
@@ -31,34 +32,19 @@ export function setupRuntime({
 } = {}) {
   runtimeDir = path.resolve(runtimeDir);
   fs.mkdirSync(runtimeDir, { recursive: true });
-  const manifest = readJson(path.join(runtimeDir, "runtime.json"));
-  const installedVersion = readInstalledVersion(runtimeDir);
-  const manifestValid = manifest
-    && typeof manifest.version === "string"
-    && stableVersion.test(manifest.version)
-    && typeof manifest.workflowCommit === "string"
-    && manifest.workflowCommit.length > 0
-    && installedVersion === manifest.version;
-
-  let version;
-  let expectedCommit;
-  if (manifestValid) {
-    version = manifest.version;
-    expectedCommit = manifest.workflowCommit;
-  } else {
-    const latest = JSON.parse(String(run("npm", ["view", `${ARTIDECK_PACKAGE}@latest`, "version", "--json", npmRegistry])).trim());
-    if (typeof latest !== "string" || !stableVersion.test(latest)) {
-      throw new Error(`Artideck 最新版本号无效：${latest}`);
-    }
-    version = latest;
-    if (installedVersion !== version) {
-      fs.writeFileSync(path.join(runtimeDir, "package.json"), `${JSON.stringify({ name: "artideck-paseo-runtime", private: true }, null, 2)}\n`);
-      run("npm", ["install", `${ARTIDECK_PACKAGE}@${version}`, "--prefix", runtimeDir, "--save-exact", "--ignore-scripts", "--no-audit", "--no-fund", npmRegistry]);
-    }
-    if (readInstalledVersion(runtimeDir) !== version) {
-      throw new Error("Artideck 安装结果不完整或版本不匹配");
-    }
+  const manifestPath = path.join(runtimeDir, "runtime.json");
+  const manifest = readJson(manifestPath);
+  const packagePath = new URL("package.json", runtimeManifestDir);
+  const lockPath = new URL("package-lock.json", runtimeManifestDir);
+  const version = JSON.parse(fs.readFileSync(packagePath, "utf8")).dependencies[ARTIDECK_PACKAGE];
+  const packageLockDigest = createHash("sha256").update(fs.readFileSync(lockPath)).digest("hex");
+  if (manifest?.packageLockDigest !== packageLockDigest || !packageReady(runtimeDir, version)) {
+    fs.copyFileSync(packagePath, path.join(runtimeDir, "package.json"));
+    fs.copyFileSync(lockPath, path.join(runtimeDir, "package-lock.json"));
+    fs.rmSync(manifestPath, { force: true });
+    run("npm", ["ci", "--prefix", runtimeDir, "--ignore-scripts", "--no-audit", "--no-fund", npmRegistry]);
   }
+  if (!packageReady(runtimeDir, version)) throw new Error("Artideck 安装结果不完整或版本不匹配");
 
   const workflowDir = path.join(runtimeDir, "workflow");
   const git = (...args) => run("git", ["-c", "core.hooksPath=/dev/null", "-C", workflowDir, ...args]);
@@ -66,15 +52,15 @@ export function setupRuntime({
   if (!fs.existsSync(path.join(workflowDir, ".git"))) git("init");
   let commit;
   try { commit = String(git("rev-parse", "HEAD")).trim(); } catch {}
-  if (!expectedCommit || commit !== expectedCommit) {
-    git("fetch", "--depth", "1", ARTIDECK_REPOSITORY, `refs/tags/v${version}`);
-    git("checkout", "--detach", "FETCH_HEAD");
+  if (commit !== workflowCommit) {
+    git("fetch", "--depth", "1", ARTIDECK_REPOSITORY, workflowCommit);
+    git("checkout", "--detach", workflowCommit);
     commit = String(git("rev-parse", "HEAD")).trim();
   }
-  if (!commit || (expectedCommit && commit !== expectedCommit)) {
+  if (commit !== workflowCommit) {
     throw new Error(`Artideck workflow commit 不匹配：${commit}`);
   }
-  fs.writeFileSync(path.join(runtimeDir, "runtime.json"), `${JSON.stringify({ package: ARTIDECK_PACKAGE, version, workflowCommit: commit }, null, 2)}\n`);
+  fs.writeFileSync(manifestPath, `${JSON.stringify({ package: ARTIDECK_PACKAGE, version, workflowCommit, packageLockDigest }, null, 2)}\n`);
   return runtimeDir;
 }
 

@@ -7,7 +7,9 @@ Artideck Monitor brings Artideck artifacts into your Paseo workflow. Open the ar
 
 ### Setup
 
-Requires Paseo 0.17.3 or later, Node.js 20.12 or later, npm, and Git on the daemon host. During installation, the plugin downloads the latest `artideck` package from npm and the matching workflow tag from GitHub (`Innei/artideck`). It also downloads and verifies a pinned cloudflared release from GitHub on macOS and Linux x64/arm64 and Windows x64. Tailscale Serve requires Tailscale 1.72.0 or later on the daemon host, HTTPS certificates enabled for the Tailnet, and permission to reach TCP port 8443.
+Requires Paseo 0.17.3 or later, Node.js 20.12 or later, npm, and Git on the daemon host. During installation, the plugin uses a lockfile to install `artideck@1.122.0` from the public npm registry and fetches workflow commit `b29b7dae01c118718093d40426aaefa1967b3516` from GitHub (`Innei/artideck`). It also downloads and verifies a pinned cloudflared release from GitHub on macOS and Linux x64/arm64 and Windows x64. Tailscale Serve requires Tailscale 1.72.0 or later on the daemon host, HTTPS certificates enabled for the Tailnet, and permission to reach TCP port 8443.
+
+Click **Update manually** in plugin settings to check for a newer Artideck runtime. When an update is available, the plugin installs the latest version from npm at the time of the click and fetches its matching workflow tag from GitHub (`Innei/artideck`).
 
 ### Data access
 

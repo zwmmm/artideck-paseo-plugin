@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { getPrivateRuntime, getProjectDir, readRuntimeRelease } = require("../server/privateRuntime.ts");
+const { getPrivateRuntime, getProjectDir, getRuntimeRelease, readRuntimeRelease } = require("../server/privateRuntime.ts");
 
 const FIXTURE_VERSION = "1.117.1";
 const FIXTURE_COMMIT = "1234567890abcdef1234567890abcdef12345678";
@@ -107,62 +107,112 @@ test("运行时校验只认版本号，不依赖 skill 布局", () => {
   }
 });
 
-test("动态解析并安装最新稳定版 artideck，禁用 npm scripts/git hooks，并可重复执行", async () => {
-  const { setupRuntime, ARTIDECK_REPOSITORY } = await import("../scripts/setup-runtime.mjs");
+const PINNED_VERSION = "1.122.0";
+const PINNED_COMMIT = "b29b7dae01c118718093d40426aaefa1967b3516";
+const NEWER_RELEASE = "1.200.0";
+
+async function setupFixture(t) {
+  const { setupRuntime } = await import("../scripts/setup-runtime.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-setup-test-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const workflow = path.join(dir, "workflow");
+  const manifestPath = path.join(dir, "runtime.json");
   const calls = [];
-  let checkedOut = false;
-  const run = (command, args) => {
-    calls.push({ command, args });
-    if (command === "npm" && args[0] === "view") {
-      return JSON.stringify(FIXTURE_VERSION);
-    }
-    if (command === "npm" && args[0] === "install") {
-      fixture(dir);
-      fs.rmSync(path.join(dir, "runtime.json"));
+  let head;
+  const options = { checkoutCommit: PINNED_COMMIT };
+  function run(command, args) {
+    calls.push([command, ...args]);
+    if (command === "npm") {
+      assert.equal(args[0], "ci");
+      for (const file of ["package.json", "package-lock.json"]) {
+        assert.equal(
+          fs.readFileSync(path.join(dir, file), "utf8"),
+          fs.readFileSync(path.join(__dirname, "../scripts/runtime", file), "utf8"),
+        );
+      }
+      const packageDir = path.join(dir, "node_modules/artideck");
+      fs.mkdirSync(path.join(packageDir, "dist"), { recursive: true });
+      fs.writeFileSync(path.join(packageDir, "package.json"), JSON.stringify({ version: PINNED_VERSION }));
+      fs.writeFileSync(path.join(packageDir, "dist/cli.cjs"), "locked package");
+      if (options.installError) throw options.installError;
     } else {
-      assert.deepEqual(args.slice(0, 4), ["-c", "core.hooksPath=/dev/null", "-C", path.join(dir, "workflow")]);
-      if (args.includes("init")) fs.mkdirSync(path.join(dir, "workflow/.git"));
-      if (args.includes("checkout")) checkedOut = true;
-      if (args.includes("rev-parse")) {
-        if (!checkedOut) throw new Error("missing HEAD");
-        return `${FIXTURE_COMMIT}\n`;
+      assert.deepEqual(args.slice(0, 4), ["-c", "core.hooksPath=/dev/null", "-C", workflow]);
+      switch (args[4]) {
+        case "init": fs.mkdirSync(path.join(workflow, ".git")); break;
+        case "checkout": head = options.checkoutCommit; break;
+        case "rev-parse":
+          if (!head) throw new Error("missing HEAD");
+          return `${head}
+`;
       }
     }
     return "";
-  };
-  try {
-    assert.equal(setupRuntime({ runtimeDir: dir, run }), dir);
-    assert.deepEqual(calls.find((call) => call.command === "npm" && call.args[0] === "view").args, [
-      "view",
-      "artideck@latest",
-      "version",
-      "--json",
-      "--registry=https://registry.npmjs.org/",
-    ]);
-    assert.deepEqual(calls.find((call) => call.command === "npm" && call.args[0] === "install").args, [
-      "install",
-      `artideck@${FIXTURE_VERSION}`,
-      "--prefix",
-      dir,
-      "--save-exact",
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund",
-      "--registry=https://registry.npmjs.org/",
-    ]);
-    assert.ok(calls.some((call) => call.args.includes("fetch") && call.args.includes(ARTIDECK_REPOSITORY) && call.args.includes(`refs/tags/v${FIXTURE_VERSION}`)));
-    const before = calls.length;
-    setupRuntime({ runtimeDir: dir, run });
-    assert.deepEqual(calls.slice(before).map((call) => call.args.slice(4)), [["rev-parse", "HEAD"]]);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, "runtime.json"), "utf8")), {
-      package: "artideck",
-      version: FIXTURE_VERSION,
-      workflowCommit: FIXTURE_COMMIT,
-    });
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
   }
+  return { dir, manifestPath, calls, options, setup: () => setupRuntime({ runtimeDir: dir, run }) };
+}
+
+test("首次设置只从锁文件安装，并按完整提交设置 workflow，成功后可复用", async (t) => {
+  const { dir, manifestPath, calls, setup } = await setupFixture(t);
+  assert.equal(setup(), dir);
+  const git = ["git", "-c", "core.hooksPath=/dev/null", "-C", path.join(dir, "workflow")];
+  assert.deepEqual(calls, [
+    ["npm", "ci", "--prefix", dir, "--ignore-scripts", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org/"],
+    [...git, "init"],
+    [...git, "rev-parse", "HEAD"],
+    [...git, "fetch", "--depth", "1", "https://github.com/Innei/artideck.git", PINNED_COMMIT],
+    [...git, "checkout", "--detach", PINNED_COMMIT],
+    [...git, "rev-parse", "HEAD"],
+  ]);
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  assert.equal(manifest.package, "artideck");
+  assert.equal(manifest.version, PINNED_VERSION);
+  assert.equal(manifest.workflowCommit, PINNED_COMMIT);
+  calls.length = 0;
+  setup();
+  assert.deepEqual(calls, [[...git, "rev-parse", "HEAD"]]);
+});
+
+test("首次设置替换同版本的旧安装，并继续选择已手动更新的更高版本", async (t) => {
+  const { dir, calls, setup } = await setupFixture(t);
+  fixture(dir, { version: PINNED_VERSION, workflowCommit: PINNED_COMMIT });
+  const manualDir = path.join(dir, "releases", NEWER_RELEASE);
+  fixture(manualDir, { version: NEWER_RELEASE });
+  const manualManifest = fs.readFileSync(path.join(manualDir, "runtime.json"), "utf8");
+  const { cliPath: manualCli } = getRuntimeRelease(dir);
+  assert.equal(manualCli, path.join(manualDir, "node_modules/artideck/dist/cli.cjs"));
+  fs.writeFileSync(manualCli, "manually updated package");
+
+  setup();
+  assert.equal(calls[0][1], "ci");
+  assert.equal(fs.readFileSync(path.join(dir, "node_modules/artideck/dist/cli.cjs"), "utf8"), "locked package");
+  assert.equal(getRuntimeRelease(dir).version, NEWER_RELEASE);
+  assert.equal(getRuntimeRelease(dir).cliPath, manualCli);
+  assert.equal(fs.readFileSync(manualCli, "utf8"), "manually updated package");
+  assert.equal(fs.readFileSync(path.join(manualDir, "runtime.json"), "utf8"), manualManifest);
+});
+
+test("workflow checkout 不匹配时不写入运行时清单，并可重试", async (t) => {
+  const { dir, manifestPath, options, setup } = await setupFixture(t);
+  options.checkoutCommit = FIXTURE_COMMIT;
+  assert.throws(setup, /workflow commit 不匹配/);
+  assert.equal(fs.existsSync(manifestPath), false);
+  options.checkoutCommit = PINNED_COMMIT;
+  assert.equal(setup(), dir);
+  assert.equal(getRuntimeRelease(dir).version, PINNED_VERSION);
+});
+
+test("修复安装失败后会重新运行 npm ci，即使 CLI 已写入", async (t) => {
+  const { dir, manifestPath, calls, options, setup } = await setupFixture(t);
+  setup();
+  fs.rmSync(path.join(dir, "node_modules/artideck/dist/cli.cjs"));
+  options.installError = new Error("npm ci failed after writing CLI");
+  assert.throws(setup, options.installError);
+
+  options.installError = undefined;
+  calls.length = 0;
+  setup();
+  assert.equal(calls[0][1], "ci");
+  assert.equal(JSON.parse(fs.readFileSync(manifestPath, "utf8")).version, PINNED_VERSION);
 });
 
 test("手动更新同时启用新 CLI 和工作流，并保留原有工件及服务状态", async () => {

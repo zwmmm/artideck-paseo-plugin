@@ -1,0 +1,7 @@
+{
+  "name": "artideck-paseo-runtime",
+  "private": true,
+  "dependencies": {
+    "artideck": "1.122.0"
+  }
+}

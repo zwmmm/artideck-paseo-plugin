@@ -7,7 +7,9 @@ Artideck Monitor 把 Artideck 工件接入 Paseo。你可以从创建工件的 A
 
 ### 使用条件
 
-Paseo 需要 0.17.3 或更新版本。运行 Paseo 守护进程的主机需要 Node.js 20.12 或更新版本、npm 和 Git。插件安装时会从 npm 下载最新稳定版 `artideck`，从 GitHub（`Innei/artideck`）获取对应版本标签的工作流，并为 macOS 和 Linux x64/arm64、Windows x64 下载和校验固定版本的 cloudflared。Tailscale Serve 要求宿主机安装 Tailscale 1.72.0 或更新版本，Tailnet 已启用 HTTPS 证书，并允许访问 TCP 8443 端口。
+Paseo 需要 0.17.3 或更新版本。运行 Paseo 守护进程的主机需要 Node.js 20.12 或更新版本、npm 和 Git。插件安装时通过锁文件从公共 npm 仓库安装 `artideck@1.122.0`，从 GitHub（`Innei/artideck`）获取固定提交 `b29b7dae01c118718093d40426aaefa1967b3516` 的工作流，并为 macOS 和 Linux x64/arm64、Windows x64 下载和校验固定版本的 cloudflared。Tailscale Serve 要求宿主机安装 Tailscale 1.72.0 或更新版本，Tailnet 已启用 HTTPS 证书，并允许访问 TCP 8443 端口。
+
+在插件设置中点击「手动更新」可检查 Artideck 运行时是否有新版本。有更新时，插件会安装点击时 npm 上的最新版本，并从 GitHub（`Innei/artideck`）获取对应版本标签的工作流。
 
 ### 数据访问
 
