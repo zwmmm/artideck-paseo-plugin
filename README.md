@@ -10,6 +10,8 @@
 
 [观看操作演示（MP4）](assets/artideck-demo.mp4)
 
+![Ryugi Monitor 插件市场宣传图：打开 Agent 成果，反馈回到原会话](assets/ryugi-monitor-promo.png)
+
 ## 能做什么
 
 | 能力 | 在 Paseo 里怎么用 |
