@@ -19,6 +19,7 @@
   },
   "icon": "assets/artideck-icon.png",
   "media": [
+    "assets/artideck-monitor-promo.png",
     "assets/artideck-cover.png",
     "assets/artideck-demo.mp4"
   ]
