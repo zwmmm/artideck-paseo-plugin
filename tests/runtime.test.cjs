@@ -82,6 +82,47 @@ test("专用运行时使用底层 CLI 和隔离服务状态，不改变当前进
   }
 });
 
+test("同一 Paseo 项目的会话跨 worktree 共享工件，改名保持目录，同名项目隔离", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-project-"));
+  const previous = process.env.PASEO_ARTIDECK_RUNTIME_DIR;
+  process.env.PASEO_ARTIDECK_RUNTIME_DIR = dir;
+  fixture(dir);
+  const runtime = getPrivateRuntime();
+  t.after(() => {
+    if (previous === undefined) delete process.env.PASEO_ARTIDECK_RUNTIME_DIR;
+    else process.env.PASEO_ARTIDECK_RUNTIME_DIR = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(runtime.env.RYUGI_RUNTIME_DIR, { recursive: true, force: true });
+  });
+  fs.writeFileSync(runtime.cliPath, 'console.log(process.cwd())');
+  const hooks = {};
+  const cleanup = require("../index.server.ts").default({
+    registerSettings: () => ({ subscribe: () => () => {} }),
+    handle() {},
+    addHook(name, fn) { hooks[name] = fn; return () => {}; },
+  });
+  t.after(cleanup);
+  const open = async (projectId, cwd, projectDisplayName = "用户中心") => {
+    const ws = { projectId, projectDisplayName, workspaceDirectory: cwd, projectRootPath: "/repo" };
+    const request = { purpose: "interactive", workspaceId: cwd, agentId: cwd, cwd, tools: [] };
+    const agent = { current: () => ({ workspaceId: cwd }), timeline: { refetch: async () => ({ entries: [] }) } };
+    const paseo = { workspaces: { ref: () => ({ current: () => ws }) }, agents: { ref: () => agent } };
+    const session = await hooks["agent.open.before"]({ request }, { paseo });
+    assert.ok(session.appendSystemPrompt[0].includes(`Source workspace: ${cwd}.`));
+    const result = await session.tools[0].execute({ args: ["get"] }, { signal: new AbortController().signal });
+    assert.equal(result.isError, false);
+    return result.text.trim();
+  };
+  const main = await open("prj_a", "/repo");
+  assert.equal(await open("prj_a", "/worktrees/feature"), main);
+  assert.equal(path.basename(main), "用户中心");
+  assert.equal(await open("prj_a", "/repo", "新名称"), main);
+  assert.notEqual(await open("prj_b", "/repo"), main);
+  const special = await open("../outside", "/other", "../../outside");
+  assert.ok(special.startsWith(path.join(fs.realpathSync(dir), "projects") + path.sep));
+  await assert.rejects(open("", "/missing-id"), /项目 ID/);
+});
+
 test("兼容旧版 ryugi-artifacts 与 using-ryugi 运行时布局", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-legacy-runtime-"));
   try {

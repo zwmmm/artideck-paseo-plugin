@@ -20,6 +20,7 @@
 | **换设备继续审阅** | 仅当在插件设置中主动开启隧道后，异机点击原入口才会自动切换为密码保护的 TryCloudflare 隧道链接；同机始终直连本地地址。未开启隧道时，异机也使用正常本地地址，可配合其他端口转发工具使用。 |
 | **反馈回到原会话** | 评论、方案选择、答复和撤回会通知关联的 Agent。时间线默认折叠成摘要，点开可查看原文。 |
 | **会话自带 Artideck 工作流** | 插件提供隔离的 Artideck CLI 和完整工作流技能，覆盖需求、设计、实现、调试和验证。项目组件与规范仍从实际源码工作区读取。 |
+| **跨工作区复用** | 同一 Paseo 项目的所有 worktree 共享工件。插件提示 Agent 先查找已有画板和文档，同一页面或主题沿用原链接，新页面参考项目设计规范和已确认的画板。 |
 
 ## 快速开始
 
@@ -71,7 +72,7 @@ npm test
 <summary>运行时目录与依赖</summary>
 
 - 默认运行时为 `~/.paseo/artideck-runtime`，可在启动插件进程前通过 `PASEO_ARTIDECK_RUNTIME_DIR`（或兼容变量 `PASEO_RYUGI_RUNTIME_DIR`）调整。运行时内的 CLI 位于 `node_modules/artideck/dist/cli.cjs`，技能位于 `workflow/skills`，服务状态位于 `state/server`。
-- 工作区工件保存在 `projects/<工作区绝对路径的 SHA256 前 16 位>/.artideck/artifacts`（兼容旧 `.ryugi/artifacts`）。插件使用独立的 Unix socket。原有全局 Artideck / Ryugi 工件不会自动迁移。
+- 工件保存在 `projects/<项目哈希>/<首次使用的项目名>/.artideck/artifacts`。项目哈希取 `paseo:<projectId>` 的 SHA256 前 16 位。项目改名后沿用原目录，同名项目按 ID 隔离。按工作区存放的历史工件和全局 Artideck / Ryugi 工件不会自动迁移。
 - Artideck 主服务候选端口为 27419–27421，画板服务候选端口为 27429–27431。隧道使用 Artideck 实际监听的主端口，代理端口由系统分配。
 - 安装流程会动态获取 npm 最新稳定版 `artideck` 与对应版本标签的工作流（不固定版本号），并为 macOS / Linux x64、arm64 及 Windows x64 下载、校验并缓存官方 cloudflared。打开工件时复用已安装的程序。
 
@@ -80,7 +81,8 @@ npm test
 <details>
 <summary>会话绑定与反馈</summary>
 
-- 插件在交互会话打开时注入 `artideck` 工具和技能路径。默认按上游 `using-adeck`（兼容 `using-ryugi`）路由工作流，普通问答和只读检查无需进入工作流。
+- 插件在交互会话打开时注入 `artideck` 工具和技能路径。工具将命令参数和可选的标准输入 `stdin` 传给 CLI，默认在共享项目目录执行。`start` 默认使用 `--background --no-open`，显式指定的启动方式优先。
+- 画板入口在 `canvas.json` 可解析且至少一个引用的页面、图片或视频文件非空时显示。
 - 工具启动工件或 Agent 交付本地地址后，插件会绑定该会话。同一工件关联多个会话时，各会话都可收到反馈。反馈通过 socket 推送，传输确认仅表示反馈已送达会话。
 - 文件事件刷新工件入口，60 秒轮询作为兜底。关闭 Paseo 客户端后，宿主上的反馈监听仍可运行。插件重载后，会在会话恢复、完成一轮或界面同步时重建绑定。
 - 通知摘要和工件入口随 Paseo 切换为中文或英文，其他语言使用英文。评论正文和原始通知保留原文。`slides` 工件的主文件使用 HTML。

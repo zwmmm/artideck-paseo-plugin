@@ -9,7 +9,22 @@ import { artifactTypes } from "../shared/artifacts.js";
 
 const execFileAsync = promisify(execFile);
 
-type Artifact = { artifact: string; url: string };
+type Artifact = { artifact: string; url: string; pending?: boolean };
+
+function hasBoardContent(dir: string) {
+  try {
+    const canvas = JSON.parse(fs.readFileSync(path.join(dir, "canvas.json"), "utf8"));
+    return Object.values<{ file?: string; src?: string }>(canvas.boards).some((board) => {
+      const source = board?.file || board?.src;
+      if (typeof source !== "string") return false;
+      const file = path.resolve(dir, source);
+      if (!file.startsWith(dir + path.sep)) return false;
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      return stat?.isFile() && stat.size > 0;
+    });
+  } catch { return false; }
+}
+
 export class RealArtideckBridge {
   constructor(private readonly cli?: string) {}
 
@@ -57,7 +72,9 @@ export class RealArtideckBridge {
       const id = fs.readFileSync(idFile, "utf8").trim();
       const type = artifact.split("/")[0];
       if (!id || !paths.has(`/${type}/${id}`)) continue;
-      artifacts.push({ artifact, url: await this.startUrl(projectDir, artifact) });
+      const item: Artifact = { artifact, url: await this.startUrl(projectDir, artifact) };
+      if (type === "artboard" && !hasBoardContent(path.dirname(idFile))) item.pending = true;
+      artifacts.push(item);
     }
     return artifacts;
   }

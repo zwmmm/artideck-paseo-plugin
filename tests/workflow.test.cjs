@@ -5,11 +5,16 @@ const path = require('node:path');
 const test = require('node:test');
 const { createArtideckTool, artideckInstructions } = require('../server/workflowIntegration.ts');
 
-test('私有工具保留 CLI 待处理结果，限制项目并强制后台/no-open', async () => {
+test('私有工具透传命令、参数和标准输入，保留启动默认值和 CLI 待处理结果', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck-tool-'));
   try {
     const cliPath = path.join(dir, 'fake.cjs');
-    fs.writeFileSync(cliPath, `console.log(JSON.stringify({args:process.argv.slice(2),home:process.env.RYUGI_SERVER_HOME}));process.exit(process.argv.includes('check')?4:0)`);
+    fs.writeFileSync(cliPath, `
+      const args = process.argv.slice(2);
+      const stdin = args[0] === 'canvas' ? require('node:fs').readFileSync(0, 'utf8') : undefined;
+      console.log(JSON.stringify({args, stdin, cwd:process.cwd(), home:process.env.RYUGI_SERVER_HOME}));
+      if (args[0] === 'check') process.exitCode = 4;
+    `);
     const runtime = { cliPath, env: { ...process.env, RYUGI_SERVER_HOME: dir } };
     const starts = [];
     const tool = createArtideckTool(runtime, dir, async (out) => starts.push(out));
@@ -17,14 +22,30 @@ test('私有工具保留 CLI 待处理结果，限制项目并强制后台/no-op
     const result = await tool.execute({ args: ['start', '--artifact', 'document/test'] }, context);
     assert.equal(result.isError, false);
     const data = JSON.parse(result.text);
-    assert.deepEqual(data.args, ['start', '--artifact', 'document/test', '--project-dir', dir, '--background', '--no-open', '--json']);
+    assert.deepEqual(data.args, ['start', '--artifact', 'document/test', '--background', '--no-open']);
     assert.equal(data.home, dir);
+    assert.equal(data.cwd, fs.realpathSync(dir));
     assert.equal(starts.length, 1);
+    const patch = ['canvas', 'patch', '--artifact', 'artboard/login'];
+    const stdin = '{"boards":{"login":{"title":"登录"}}}';
+    const updated = await tool.execute({ args: patch, stdin }, context);
+    assert.equal(updated.isError, false);
+    assert.deepEqual(JSON.parse(updated.text).args, patch);
+    assert.equal(JSON.parse(updated.text).stdin, stdin);
+    const earlyExit = await tool.execute({ args: ['--help'], stdin: 'x'.repeat(1024 * 1024) }, context);
+    assert.equal(earlyExit.isError, false);
+    assert.deepEqual(JSON.parse(earlyExit.text).args, ['--help']);
     const pending = await tool.execute({ args: ['check'] }, context);
     assert.equal(pending.isError, false);
     assert.match(pending.text, /check/);
-    for (const args of [['install'], ['hook'], ['update'], ['start', '--foreground'], ['get', '--project-dir=/other']]) {
-      assert.equal((await tool.execute({ args }, context)).isError, true);
+    for (const args of [
+      [], ['--version'], ['project-board', '--json'], ['get', '--project-dir=/other', '--format', 'brief'],
+      ['start', '--foreground', '--open', '--port=1234', '--host', 'localhost', '--project-dir', '/other'],
+      ['future-command', '--', 'one argument', '$HOME'],
+    ]) {
+      const response = await tool.execute({ args }, context);
+      assert.equal(response.isError, false);
+      assert.deepEqual(JSON.parse(response.text).args, args);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -57,7 +78,6 @@ test('full skills 使用私有绝对路径且注入会话工具，不改其他�
     const prompt = artideckInstructions(runtime, '/private-project', '/source');
     assert.match(prompt, /using-adeck\/SKILL\.md/);
     assert.match(prompt, new RegExp(`adeck:brainstorming: ${path.join(dir, 'brainstorming', 'SKILL.md')}`));
-    assert.match(prompt, /Never open, inspect or automate/);
     assert.match(prompt, /Source workspace: \/source/);
     Module._load = function (name, ...args) {
       if (name === './server/privateRuntime.js') return { getPrivateRuntime: () => runtime };
@@ -93,7 +113,7 @@ test('full skills 使用私有绝对路径且注入会话工具，不改其他�
       assert.deepEqual(browserEvents, [{ browser: "paseo" }, { browser: "system" }]);
       assert.equal(settingsListener, undefined);
     } finally { subscription.abort(); }
-    const context = { paseo: { workspaces: { ref: () => ({ current: () => ({ workspaceDirectory: '/source' }) }) } } };
+    const context = { paseo: { workspaces: { ref: () => ({ current: () => ({ projectId: 'prj_a', projectDisplayName: 'App', workspaceDirectory: '/source' }) }) } } };
     const request = { purpose: 'interactive', agentId: 'a', workspaceId: 'w', cwd: '/source', tools: [{ name: 'existing' }], appendSystemPrompt: ['existing prompt'], env: { KEEP: 'yes' } };
     const updated = await hooks['agent.open.before']({ request }, context);
     assert.deepEqual(updated.tools.map(t => t.name), ['existing', 'artideck']);

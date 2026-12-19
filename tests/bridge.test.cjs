@@ -9,7 +9,7 @@ const originalLoad = Module._load;
 let serverHome;
 const remoteOpens = [];
 Module._load = function (name, ...args) {
-  if (name === "./server/privateRuntime.js") return { getPrivateRuntime: () => ({ runtimeDir: "/private", serverHome, getProjectDir: (dir) => dir }) };
+  if (name === "./server/privateRuntime.js") return { getPrivateRuntime: () => ({ runtimeDir: "/private", serverHome, getProjectDir: (project) => typeof project === "string" ? project : serverHome + "/" + project.projectId }) };
   if (name === "./server/quickTunnel.js") {
     const actual = originalLoad.call(this, name, ...args);
     return {
@@ -45,7 +45,8 @@ test("只将会话交付的工件归属给该会话", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-session-"));
   const oldArtifacts = realArtideckBridge.sessionArtifacts;
   try {
-    const artDir = path.join(dir, ".ryugi/artifacts/artboard/login");
+    serverHome = dir;
+    const artDir = path.join(dir, "prj_a/.ryugi/artifacts/artboard/login");
     fs.mkdirSync(artDir, { recursive: true });
     fs.writeFileSync(path.join(artDir, ".artifact-id"), "actual-id");
     const cli = path.join(dir, "fake.cjs");
@@ -55,11 +56,26 @@ test("只将会话交付的工件归属给该会话", async () => {
     let handler;
     const cleanup = server({ registerSettings: () => ({ subscribe: () => () => {} }), addHook: () => () => {}, handle: (contract, fn) => { if (contract.name === "artideck.session-data") handler = fn; } });
     const agent = { current: () => ({ workspaceId: "ws" }), timeline: { refetch: async () => ({ entries: [{ item: { type: "assistant_message", text: "[画板](http://localhost:27319/artboard/actual-id?view=canvas#login)" } }], hasOlder: false }) } };
-    const context = { paseo: { workspaces: { ref: () => ({ current: () => ({ id: "ws", name: "工作区", projectRootPath: dir }) }) }, agents: { ref: () => agent } } };
-    const result = await handler({ agentId: "session", workspaceId: "ws" }, context);
+    const context = { paseo: { workspaces: { ref: () => ({ current: () => ({ id: "ws", projectId: "prj_a", workspaceDirectory: "/worktree", projectRootPath: "/repo" }) }) }, agents: { ref: () => agent } } };
+    const readSession = () => handler({ agentId: "session", workspaceId: "ws" }, context);
+    const canvas = path.join(artDir, "canvas.json");
+    const page = path.join(artDir, "pages/login.html");
+    assert.deepEqual((await readSession()).artifacts, []);
+    fs.writeFileSync(canvas, '{"boards":');
+    assert.deepEqual((await readSession()).artifacts, []);
+    fs.writeFileSync(canvas, JSON.stringify({ boards: { login: { file: "pages/login.html" }, logo: { type: "image", src: "pages/logo.png" } } }));
+    assert.deepEqual((await readSession()).artifacts, []);
+    fs.mkdirSync(path.dirname(page));
+    fs.writeFileSync(page, "");
+    assert.deepEqual((await readSession()).artifacts, []);
+    fs.writeFileSync(page, "<main>登录</main>");
+    const result = await readSession();
     assert.equal(result.artifacts[0].artifact, "artboard/login");
     const probe = await fetch(result.localProbe);
     assert.equal(await probe.text(), new URL(result.localProbe).pathname.slice(1));
+    fs.unlinkSync(page);
+    fs.writeFileSync(path.join(artDir, "pages/logo.png"), Buffer.from([137, 80, 78, 71]));
+    assert.equal((await readSession()).artifacts[0].artifact, "artboard/login");
 
     const references = [
       "/artboard/actual-id",
@@ -126,6 +142,11 @@ test("发现全部八类工件，仅打开当前会话引用的本地页面", as
     for (const { artifact } of items) {
       const folder = path.join(dir, '.artideck/artifacts', artifact);
       fs.mkdirSync(folder, { recursive: true });
+      if (artifact === 'artboard/example') {
+        fs.mkdirSync(path.join(folder, 'pages'));
+        fs.writeFileSync(path.join(folder, 'canvas.json'), JSON.stringify({ boards: { home: { file: 'pages/home.html' } } }));
+        fs.writeFileSync(path.join(folder, 'pages/home.html'), '<main>Home</main>');
+      }
       fs.writeFileSync(path.join(folder, '.artifact-id'), artifact === 'html/unreferenced' ? 'other-id' : `${artifact.split('/')[0]}-id`);
     }
     const cli = path.join(dir, 'fake.cjs');

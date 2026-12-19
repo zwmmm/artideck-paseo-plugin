@@ -70,7 +70,7 @@ test("所有工件主文件的内容修改都会刷新入口，忽略服务状�
   let notifications = 0;
   const stop = watchArtifacts('/project', () => { notifications++; });
   try {
-    const files = ['document/a/doc.xml', 'artboard/a/canvas.json', 'html/a/index.html', 'slides/a/index.html', 'whiteboard/a/scene.excalidraw', 'verify/a/verify.xml', 'report/a/report.tsx', 'storyboard/a/storyboard.xml'];
+    const files = ['document/a/doc.xml', 'artboard/a/canvas.json', 'artboard/a/pages/login.html', 'artboard/a/pages/logo.png', 'html/a/index.html', 'slides/a/index.html', 'whiteboard/a/scene.excalidraw', 'verify/a/verify.xml', 'report/a/report.tsx', 'storyboard/a/storyboard.xml'];
     for (let i = 0; i < files.length; i++) {
       callbacks.get('/project/.artideck/artifacts')('change', files[i]);
       await delay(200);

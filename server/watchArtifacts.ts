@@ -26,6 +26,7 @@ export function watchArtifacts(projectDir: string, onChange: () => void) {
           recursive: true,
           matches: (event: string, file?: string) => {
             if (file && file.split(/[\\/]/)[0] === ".state") return false;
+            if (file && /^artboard[\\/][^\\/]+[\\/]pages[\\/]/.test(file)) return true;
             if (event !== "rename" && file && !watchedFiles.has(file.split(/[\\/]/).at(-1)!)) return false;
             return true;
           },

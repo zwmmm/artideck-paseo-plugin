@@ -69,7 +69,7 @@ export default function contribute(server: PluginServerContext) {
     const ws = workspace.current() || await workspace.refresh();
     if (!ws) throw new Error("工作区不可用");
     if (signal.aborted) return;
-    const stop = watchArtifacts(runtime.getProjectDir(ws.workspaceDirectory || ws.projectRootPath), () => {
+    const stop = watchArtifacts(runtime.getProjectDir(ws), () => {
       void push({ changed: true }).catch((error) => console.error("[Artideck] 推送失败", error));
     });
     await new Promise<void>((resolve) => {
@@ -93,10 +93,10 @@ export default function contribute(server: PluginServerContext) {
       }
       cursor = page.hasOlder && page.startCursor ? page.startCursor : undefined;
     } while (cursor);
-    const projectDir = runtime.getProjectDir(ws.workspaceDirectory || ws.projectRootPath);
+    const projectDir = runtime.getProjectDir(ws);
     const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [...texts, ...((openedArtifacts.get(agentId) || []).map(({ url }) => url))]);
     if (!disposed) monitors.bind(agentId, workspaceId, artifacts.map(({ artifact }) => ({ project: projectDir, artifact })), paseo);
-    return { artifacts };
+    return { artifacts: artifacts.filter((item) => !item.pending) };
   };
   server.handle(sessionDataRpc, async (input, context) => {
     const { artifacts } = await sessionData(input, context);
@@ -133,7 +133,7 @@ export default function contribute(server: PluginServerContext) {
     const ws = workspace.current() || await workspace.refresh();
     if (!ws) throw new Error("Artideck 工作区不可用");
     const sessionRuntime = getPrivateRuntime();
-    const projectDir = sessionRuntime.getProjectDir(ws.workspaceDirectory || ws.projectRootPath);
+    const projectDir = sessionRuntime.getProjectDir(ws);
     setTimeout(() => refresh(request.agentId, request.workspaceId, context), 0);
     const tool = createArtideckTool(sessionRuntime, projectDir, async (output) => {
       const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [output]);

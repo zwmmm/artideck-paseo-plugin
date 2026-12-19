@@ -44,14 +44,26 @@ function privateRuntimeDir() {
   return path.resolve(process.env.PASEO_ARTIDECK_RUNTIME_DIR || process.env.PASEO_RYUGI_RUNTIME_DIR || path.join(os.homedir(), ".paseo", "artideck-runtime"));
 }
 
-function projectDirFor(runtimeDir: string, workspaceDir: string) {
-  const projectDir = path.join(runtimeDir, "projects", createHash("sha256").update(path.resolve(workspaceDir)).digest("hex").slice(0, 16));
-  fs.mkdirSync(projectDir, { recursive: true, mode: 0o700 });
-  return projectDir;
+type PaseoProject = { projectId: string; projectDisplayName: string };
+
+function projectDirFor(runtimeDir: string, project: PaseoProject | string) {
+  if (typeof project !== "string" && !project.projectId?.trim()) throw new Error("缺少 Paseo 项目 ID");
+  const key = typeof project === "string" ? path.resolve(project) : `paseo:${project.projectId}`;
+  const root = path.join(runtimeDir, "projects", createHash("sha256").update(key).digest("hex").slice(0, 16));
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+  if (typeof project === "string") return root;
+
+  // Keep the first display name so renaming a project never changes its Artideck path.
+  const existing = fs.readdirSync(root, { withFileTypes: true }).find((entry) => entry.isDirectory());
+  if (existing) return path.join(root, existing.name);
+  const name = (project.projectDisplayName || "").replace(/[^\p{L}\p{N} ._-]/gu, "_").slice(0, 64).replace(/^[. ]+|[. ]+$/g, "");
+  const dir = path.join(root, name || "project");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
 }
 
-export function getProjectDir(workspaceDir: string) {
-  return projectDirFor(privateRuntimeDir(), workspaceDir);
+export function getProjectDir(project: PaseoProject | string) {
+  return projectDirFor(privateRuntimeDir(), project);
 }
 
 export function getPrivateRuntime() {
@@ -80,7 +92,7 @@ export function getPrivateRuntime() {
     ...release,
     runtimeDir,
     socketPath,
-    getProjectDir: (workspaceDir: string) => projectDirFor(runtimeDir, workspaceDir),
+    getProjectDir: (project: PaseoProject | string) => projectDirFor(runtimeDir, project),
     serverHome,
     env,
   };
