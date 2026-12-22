@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { URL } from "node:url";
 import { remoteAccessSettings, remoteArtifactRpc, startTunnelRpc, stopTunnelRpc, tunnelStatus } from "./shared/remoteAccess.js";
@@ -6,7 +7,7 @@ import { createLocalProbe, createQuickTunnel } from "./server/quickTunnel.js";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { sessionDataRpc, workspaceChanges } from "./shared/contracts.js";
 import { browserChanges, browserSettings, defaultArtifactBrowser } from "./shared/browserSettings.js";
-import { realArtideckBridge } from "./server/realArtideckBridge.js";
+import { realArtideckBridge, subscriptionProjects } from "./server/realArtideckBridge.js";
 import { createMonitorSessions } from "./server/monitorSessions.js";
 import { getPrivateRuntime } from "./server/privateRuntime.js";
 import { registerRuntimeUpdates } from "./server/runtimeUpdate.js";
@@ -62,7 +63,12 @@ export default function contribute(server: PluginServerContext) {
     }
   });
   const monitors = createMonitorSessions(undefined, runtime);
-  const openedArtifacts = new Map<string, Array<{ artifact: string; url: string }>>();
+  type Item = { project: string; artifact: string; url: string; pending?: boolean };
+  const openedArtifacts = new Map<string, Item[]>();
+  const merge = (items: Item[]) => [...new Map(items.map((item) => [JSON.stringify([item.project, item.artifact]), item])).values()];
+  const resolveArtifacts = async (project: string, texts: string[], candidates?: ReadonlySet<string>) =>
+    (await realArtideckBridge.sessionArtifacts(project, texts, candidates)).map((item) => ({ ...item, project }));
+  const bindings = (items: Item[]) => items.map(({ project, artifact }) => ({ project, artifact }));
   let disposed = false;
   server.handle(workspaceChanges, async ({ workspaceId }, { paseo, push, signal }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
@@ -93,10 +99,35 @@ export default function contribute(server: PluginServerContext) {
       }
       cursor = page.hasOlder && page.startCursor ? page.startCursor : undefined;
     } while (cursor);
-    const projectDir = runtime.getProjectDir(ws);
-    const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [...texts, ...((openedArtifacts.get(agentId) || []).map(({ url }) => url))]);
-    if (!disposed) monitors.bind(agentId, workspaceId, artifacts.map(({ artifact }) => ({ project: projectDir, artifact })), paseo);
-    return { artifacts: artifacts.filter((item) => !item.pending) };
+    const projects = new Map<string, Set<string> | undefined>();
+    if (!openedArtifacts.has(agentId)) {
+      for (const [project, items] of await subscriptionProjects(runtime.serverHome, agentId)) projects.set(project, items);
+    }
+    projects.set(runtime.getProjectDir(ws), undefined);
+    const cwd = ws.workspaceDirectory || ws.projectRootPath;
+    if (cwd) projects.set(runtime.legacyProjectDir(cwd), undefined);
+    const opened = openedArtifacts.get(agentId) || [];
+    for (const item of opened) {
+      if (!projects.has(item.project)) projects.set(item.project, new Set());
+      projects.get(item.project)?.add(item.artifact);
+    }
+    const resolved = await Promise.all([...projects].map(async ([project, candidates]) => {
+      const previous = opened.filter((item) => item.project === project);
+      try {
+        return await resolveArtifacts(project, [...texts, ...previous.map((item) => item.url)], candidates);
+      } catch (error) {
+        const id = createHash("sha256").update(project).digest("hex").slice(0, 12);
+        console.error(`[Artideck] 工件读取失败 project=${id} error=${error instanceof Error ? error.name : "unknown"}`);
+        return previous;
+      }
+    }));
+    const concurrent = (openedArtifacts.get(agentId) || []).filter((item) => !opened.includes(item));
+    const artifacts = merge([...resolved.flat(), ...concurrent]);
+    if (!disposed) {
+      openedArtifacts.set(agentId, artifacts);
+      monitors.bind(agentId, workspaceId, bindings(artifacts), paseo);
+    }
+    return { artifacts: artifacts.filter((item) => !item.pending).map(({ artifact, url }) => ({ artifact, url })) };
   };
   server.handle(sessionDataRpc, async (input, context) => {
     const { artifacts } = await sessionData(input, context);
@@ -135,12 +166,12 @@ export default function contribute(server: PluginServerContext) {
     const sessionRuntime = getPrivateRuntime();
     const projectDir = sessionRuntime.getProjectDir(ws);
     setTimeout(() => refresh(request.agentId, request.workspaceId, context), 0);
-    const tool = createArtideckTool(sessionRuntime, projectDir, async (output) => {
-      const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [output]);
+    const tool = createArtideckTool(sessionRuntime, projectDir, async (output, project) => {
+      const artifacts = await resolveArtifacts(project, [output]);
       const existing = openedArtifacts.get(request.agentId) || [];
-      const merged = [...new Map([...existing, ...artifacts].map((a) => [a.artifact, a])).values()];
+      const merged = merge([...existing, ...artifacts]);
       openedArtifacts.set(request.agentId, merged);
-      if (!disposed) monitors.bind(request.agentId, request.workspaceId!, merged.map(({ artifact }) => ({ project: projectDir, artifact })), context.paseo);
+      if (!disposed) monitors.bind(request.agentId, request.workspaceId!, bindings(merged), context.paseo);
     });
     return { ...request, tools: [...request.tools, tool], appendSystemPrompt: [...(request.appendSystemPrompt || []), artideckInstructions(sessionRuntime, projectDir, request.cwd)] };
   });

@@ -7,9 +7,10 @@ const { RealArtideckBridge, realArtideckBridge } = require("../server/realArtide
 const Module = require("node:module");
 const originalLoad = Module._load;
 let serverHome;
+const bound = new Map();
 const remoteOpens = [];
 Module._load = function (name, ...args) {
-  if (name === "./server/privateRuntime.js") return { getPrivateRuntime: () => ({ runtimeDir: "/private", serverHome, getProjectDir: (project) => typeof project === "string" ? project : serverHome + "/" + project.projectId }) };
+  if (name === "./server/privateRuntime.js") return { getPrivateRuntime: () => ({ runtimeDir: "/private", serverHome, legacyProjectDir: (cwd) => cwd, getProjectDir: (project) => typeof project === "string" ? project : serverHome + "/" + project.projectId }) };
   if (name === "./server/quickTunnel.js") {
     const actual = originalLoad.call(this, name, ...args);
     return {
@@ -34,8 +35,8 @@ Module._load = function (name, ...args) {
       },
     };
   }
-  if (name === "./server/workflowIntegration.js") return {};
-  if (name === "./server/monitorSessions.js") return { createMonitorSessions: () => ({ bind() {}, remove() {}, close() {} }) };
+  if (name === "./server/workflowIntegration.js") return { artideckInstructions: () => "", createArtideckTool: (_, dir, start) => start };
+  if (name === "./server/monitorSessions.js") return { createMonitorSessions: () => ({ bind(id, ws, bindings) { bound.set(id, bindings); }, remove() {}, close() {} }) };
   return originalLoad.call(this, name, ...args);
 };
 const server = require("../index.server.ts").default;
@@ -185,4 +186,65 @@ test("设置可以在没有会话和 server-info 时启动 Artideck 隧道", asy
   assert.deepEqual(await start({}), { url: "https://fixture.trycloudflare.com/" });
   assert.deepEqual(JSON.parse(fs.readFileSync(calls, "utf8")), ["start", "--background", "--no-open", "--project-dir", "/private", "--json"]);
   assert.deepEqual(remoteOpens.at(-1), ["http://localhost:27525/", "fixture-password"]);
+});
+
+test("旧工作区与共享项目同名文档按链接隔离，显式打开在刷新后保留", async (t) => {
+  serverHome = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-binding-"));
+  const old = realArtideckBridge.sessionArtifacts;
+  t.after(() => {
+    realArtideckBridge.sessionArtifacts = old;
+    fs.rmSync(serverHome, { recursive: true, force: true });
+  });
+  const [current, legacy, explicit] = ["current", "legacy", "explicit"].map(name => {
+    const project = path.join(serverHome, name);
+    const dir = path.join(project, ".artideck/artifacts/document/plan");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, ".artifact-id"), name);
+    return project;
+  });
+  const cli = path.join(serverHome, "fake.cjs");
+  fs.writeFileSync(cli, `const args=process.argv.slice(2);
+    const id=require('node:path').basename(args[args.indexOf('--project-dir')+1]);
+    if(require('node:fs').existsSync(require('node:path').join(__dirname, id+'.offline'))) process.exit(1);
+    console.log(JSON.stringify({outcome:'success',data:args[0]==='get'?{items:[{artifact:'document/plan'}]}:{url:'http://localhost/document/'+id}}));`);
+  const bridge = new RealArtideckBridge(cli);
+  realArtideckBridge.sessionArtifacts = bridge.sessionArtifacts.bind(bridge);
+  let read, open;
+  const load = () => server({
+    registerSettings: () => ({ subscribe: () => () => {} }),
+    addHook(name, fn) { if (name === "agent.open.before") open = fn; return () => {}; },
+    handle(contract, fn) { if (contract.name === "artideck.session-data") read = fn; },
+  });
+  let cleanup = load();
+  t.after(() => cleanup());
+  let extra = "";
+  const context = { paseo: {
+    workspaces: { ref: () => ({ current: () => ({ projectId: "current", workspaceDirectory: legacy }) }) },
+    agents: { ref: id => ({ current: () => ({ workspaceId: "ws" }), timeline: {
+      refetch: async () => ({ entries: [{ item: { type: "assistant_message", text: id === "a"
+        ? "http://localhost/document/current http://localhost/document/legacy" + extra : "http://localhost/document/current" } }] }),
+    } }) },
+  } };
+  const input = { agentId: "a", workspaceId: "ws" };
+  const projects = id => bound.get(id).map(x => x.project).sort();
+  await read(input, context);
+  assert.deepEqual(projects("a"), [current, legacy]);
+  const request = { ...input, purpose: "interactive", tools: [] };
+  const { tools } = await open({ request }, context);
+  await tools[0]("http://localhost/document/explicit", explicit);
+  await read(input, context);
+  assert.deepEqual(projects("a"), [current, explicit, legacy]);
+  await read({ ...input, agentId: "b" }, context);
+  assert.deepEqual(projects("b"), [current]);
+  await cleanup();
+  fs.writeFileSync(path.join(serverHome, "agent-subscriptions.json"), JSON.stringify({
+    "paseo:a": { items: [{ project: explicit, artifact: "document/plan" }] },
+  }));
+  extra = " http://localhost/document/explicit";
+  cleanup = load();
+  await read(input, context);
+  assert.deepEqual(projects("a"), [current, explicit, legacy]);
+  fs.writeFileSync(path.join(serverHome, "legacy.offline"), "");
+  await read({ ...input, agentId: "c" }, context);
+  assert.deepEqual(projects("c"), [current]);
 });

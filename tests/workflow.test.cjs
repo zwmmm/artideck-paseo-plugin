@@ -17,7 +17,7 @@ test('私有工具透传命令、参数和标准输入，保留启动默认值�
     `);
     const runtime = { cliPath, env: { ...process.env, RYUGI_SERVER_HOME: dir } };
     const starts = [];
-    const tool = createArtideckTool(runtime, dir, async (out) => starts.push(out));
+    const tool = createArtideckTool(runtime, dir, async (out, project) => starts.push(project));
     const context = { signal: new AbortController().signal };
     const result = await tool.execute({ args: ['start', '--artifact', 'document/test'] }, context);
     assert.equal(result.isError, false);
@@ -25,7 +25,10 @@ test('私有工具透传命令、参数和标准输入，保留启动默认值�
     assert.deepEqual(data.args, ['start', '--artifact', 'document/test', '--background', '--no-open']);
     assert.equal(data.home, dir);
     assert.equal(data.cwd, fs.realpathSync(dir));
-    assert.equal(starts.length, 1);
+    assert.deepEqual(starts, [dir]);
+    await tool.execute({ args: ['start', '--project-dir=../old'] }, context);
+    await tool.execute({ args: ['start', '--project-dir', '/explicit'] }, context);
+    assert.deepEqual(starts, [dir, path.resolve(dir, '../old'), '/explicit']);
     const patch = ['canvas', 'patch', '--artifact', 'artboard/login'];
     const stdin = '{"boards":{"login":{"title":"登录"}}}';
     const updated = await tool.execute({ args: patch, stdin }, context);

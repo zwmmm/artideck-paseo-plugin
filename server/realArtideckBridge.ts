@@ -25,6 +25,23 @@ function hasBoardContent(dir: string) {
   } catch { return false; }
 }
 
+export async function subscriptionProjects(serverHome: string, agentId: string) {
+  const projects = new Map<string, Set<string>>();
+  try {
+    const file = path.join(serverHome, "agent-subscriptions.json");
+    const registry = JSON.parse(await fs.promises.readFile(file, "utf8"));
+    for (const { project, artifact } of registry[`paseo:${agentId}`]?.items ?? []) {
+      if (typeof project !== "string" || !path.isAbsolute(project)
+        || typeof artifact !== "string" || !/^[a-z]+\/[a-z0-9][a-z0-9-]*$/.test(artifact)) continue;
+      if (!projects.has(project)) projects.set(project, new Set());
+      projects.get(project)!.add(artifact);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("[Artideck] 无法读取会话订阅索引");
+  }
+  return projects;
+}
+
 export class RealArtideckBridge {
   constructor(private readonly cli?: string) {}
 
@@ -47,12 +64,11 @@ export class RealArtideckBridge {
     return data.url;
   }
 
-  async sessionArtifacts(projectDir: string, texts: string[]) {
+  async sessionArtifacts(projectDir: string, texts: string[], candidates?: ReadonlySet<string>) {
     const artifactDirs = [".artideck", ".ryugi"]
       .map((folder) => path.join(projectDir, folder, "artifacts"))
       .filter((dir) => fs.existsSync(dir));
     if (!artifactDirs.length) return [];
-    const { data } = await this.run(["get", "--project-dir", projectDir, "--json"]);
     const paths = new Set<string>();
     for (const text of texts) {
       for (const match of text.matchAll(/\bhttp:\/\/(?:\[[\da-f:]+\]|[^\s/()[\]<>"'`（）【】“”‘’，。；！？]+)[^\s()[\]<>"'`（）【】“”‘’，。；！？]*/gi)) {
@@ -63,7 +79,10 @@ export class RealArtideckBridge {
       }
     }
     const artifacts: Artifact[] = [];
-    for (const { artifact } of data.items as Array<{ artifact: string }>) {
+    if (!paths.size) return artifacts;
+    const items = candidates || (await this.run(["get", "--project-dir", projectDir, "--json"])).data.items
+      .map(({ artifact }: { artifact: string }) => artifact);
+    for (const artifact of items) {
       if (!artifactTypes.some((type) => artifact.startsWith(`${type}/`))) continue;
       const idFile = artifactDirs
         .map((dir) => path.join(dir, artifact, ".artifact-id"))

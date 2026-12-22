@@ -46,10 +46,14 @@ function privateRuntimeDir() {
 
 type PaseoProject = { projectId: string; projectDisplayName: string };
 
+function projectRoot(runtimeDir: string, key: string) {
+  return path.join(runtimeDir, "projects", createHash("sha256").update(key).digest("hex").slice(0, 16));
+}
+
 function projectDirFor(runtimeDir: string, project: PaseoProject | string) {
   if (typeof project !== "string" && !project.projectId?.trim()) throw new Error("缺少 Paseo 项目 ID");
   const key = typeof project === "string" ? path.resolve(project) : `paseo:${project.projectId}`;
-  const root = path.join(runtimeDir, "projects", createHash("sha256").update(key).digest("hex").slice(0, 16));
+  const root = projectRoot(runtimeDir, key);
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   if (typeof project === "string") return root;
 
@@ -92,6 +96,7 @@ export function getPrivateRuntime() {
     ...release,
     runtimeDir,
     socketPath,
+    legacyProjectDir: (cwd: string) => projectRoot(runtimeDir, path.resolve(cwd)),
     getProjectDir: (project: PaseoProject | string) => projectDirFor(runtimeDir, project),
     serverHome,
     env,

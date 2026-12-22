@@ -41,6 +41,9 @@ export function monitorSocketPath(serverHome = process.env.RYUGI_SERVER_HOME || 
   return path.join(process.env.RYUGI_RUNTIME_DIR || `/tmp/ryugi-${process.getuid?.() ?? 0}`, `hub${own}.sock`);
 }
 
+const invalidSubscription = "needs {host, session, project, artifact}";
+const safeReasons = [invalidSubscription, "no such project directory"];
+
 export async function subscribeMonitor(serverHome: string, subscription: Subscription) {
   const info = JSON.parse(await fs.promises.readFile(path.join(serverHome, "server-info"), "utf8"));
   const url = new URL(info.url);
@@ -57,7 +60,11 @@ export async function subscribeMonitor(serverHome: string, subscription: Subscri
       body: JSON.stringify(subscription),
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`Artideck subscription failed: ${response.status}`);
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      const reason = safeReasons.find((value) => value === body?.error);
+      throw new Error(`Artideck subscription failed: ${response.status}${reason ? " " + reason : ""}`);
+    }
   } finally { clearTimeout(timeout); }
 }
 
@@ -73,12 +80,14 @@ export function startMonitorChannel(options: Options) {
   let deliveryFailures = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let deliveryTimer: ReturnType<typeof setTimeout> | undefined;
-  let subscriptionTimer: ReturnType<typeof setTimeout> | undefined;
+  type Attempt = { failures: number; timer?: ReturnType<typeof setTimeout> };
+  const subscriptions = new Map<string, Attempt>();
+  const resetSubscriptions = () => {
+    for (const state of subscriptions.values()) clearTimeout(state.timer);
+    subscriptions.clear();
+  };
   let processing = false;
-  let subscribing = false;
-  let subscriptionRevision = 0;
   const completed = new Set<string>();
-  const subscribed = new Set<string>();
   const queue: Array<{ event: MonitorEvent; id: unknown; token: string }> = [];
   const report = (error: unknown) => options.onError?.(error instanceof Error ? error : new Error(String(error)));
   const bindingKey = (value: MonitorBinding) => JSON.stringify([value.project, value.artifact]);
@@ -88,24 +97,38 @@ export function startMonitorChannel(options: Options) {
   };
   const backoff = (failures: number) => Math.min(retryMs * 2 ** Math.min(failures, 10), 30000);
 
-  const syncSubscriptions = async () => {
-    if (closed || !welcomed || subscribing) return;
-    subscribing = true;
-    const connection = socket;
-    const revision = subscriptionRevision;
-    try {
-      for (const binding of bindings) {
-        if (closed || !welcomed || connection !== socket) break;
-        if (subscribed.has(bindingKey(binding))) continue;
-        await subscribe({ ...binding, host: "paseo", session: options.agentId });
-        if (connection === socket) subscribed.add(bindingKey(binding));
-      }
-    } catch (error) {
-      report(error);
-      if (!closed) subscriptionTimer = setTimeout(() => void syncSubscriptions(), retryMs);
-    } finally {
-      subscribing = false;
-      if (!closed && welcomed && (connection !== socket || revision !== subscriptionRevision)) void syncSubscriptions();
+  const syncSubscriptions = () => {
+    if (closed || !welcomed) return;
+    const active = new Set(bindings.map(bindingKey));
+    for (const [key, state] of subscriptions) {
+      if (active.has(key)) continue;
+      clearTimeout(state.timer);
+      subscriptions.delete(key);
+    }
+    for (const binding of bindings) {
+      const key = bindingKey(binding);
+      if (subscriptions.has(key)) continue;
+      const state: Attempt = { failures: 0 };
+      subscriptions.set(key, state);
+      const attempt = async () => {
+        try {
+          await subscribe({ ...binding, host: "paseo", session: options.agentId });
+        } catch (error) {
+          if (subscriptions.get(key) !== state) return;
+          const message = error instanceof Error ? error.message : "";
+          const status = /^Artideck subscription failed: (\d{3})/.exec(message)?.[1];
+          const reason = safeReasons.find((value) => message.endsWith(value));
+          const rejected = status === "400" && reason === invalidSubscription && binding.artifact.startsWith("verify/");
+          if (state.failures === 0 || state.failures === 5 || rejected) {
+            const project = createHash("sha256").update(binding.project).digest("hex").slice(0, 12);
+            const artifact = artifactPattern.test(binding.artifact) ? binding.artifact.slice(0, 96) : "invalid";
+            const detail = status || (error instanceof Error && error.name === "AbortError" ? "timeout" : "transport");
+            report(new Error(`Artideck subscription failed: ${detail} ${reason || ""} project=${project} artifact=${artifact} attempt=${state.failures + 1}${rejected ? " retry on reconnect" : ""}`));
+          }
+          if (!rejected) state.timer = setTimeout(attempt, backoff(state.failures++));
+        }
+      };
+      void attempt();
     }
   };
 
@@ -139,7 +162,7 @@ export function startMonitorChannel(options: Options) {
     closed = true;
     clearTimeout(reconnectTimer);
     clearTimeout(deliveryTimer);
-    clearTimeout(subscriptionTimer);
+    resetSubscriptions();
     socket?.destroy();
     queue.length = 0;
   };
@@ -150,7 +173,6 @@ export function startMonitorChannel(options: Options) {
     connection.setTimeout(5000, () => connection.destroy(new Error("Artideck monitor handshake timed out")));
     socket = connection;
     welcomed = false;
-    subscribed.clear();
     let buffer = "";
     connection.on("connect", () => {
       let version = "";
@@ -170,7 +192,7 @@ export function startMonitorChannel(options: Options) {
           connection.setTimeout(0);
           welcomed = true;
           connectingFailures = 0;
-          void syncSubscriptions();
+          syncSubscriptions();
         } else if (message.t === "bye" && message.reason === "replaced") {
           close();
         } else if (message.t === "refuse") {
@@ -199,6 +221,7 @@ export function startMonitorChannel(options: Options) {
     connection.on("close", () => {
       if (socket !== connection) return;
       welcomed = false;
+      resetSubscriptions();
       if (!closed) reconnectTimer = setTimeout(connect, backoff(connectingFailures++));
     });
   };
@@ -207,9 +230,8 @@ export function startMonitorChannel(options: Options) {
     close,
     updateBindings(next: readonly MonitorBinding[]) {
       bindings = [...next];
-      subscriptionRevision++;
       for (let index = queue.length - 1; index >= 0; index--) if (!matches(queue[index].event)) queue.splice(index, 1);
-      void syncSubscriptions();
+      syncSubscriptions();
     },
   };
 }

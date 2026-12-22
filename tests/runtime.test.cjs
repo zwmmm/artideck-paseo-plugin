@@ -55,7 +55,10 @@ test("专用运行时使用底层 CLI 和隔离服务状态，不改变当前进
     for (const key of ["RYUGI_INSTALL_ROOT", "RYUGI_MANAGED_RUNTIME", "RYUGI_CUSTOM_USER_CONFIG"]) assert.equal(runtime.env[key], undefined);
     for (const key of customKeys) assert.equal(process.env[key], "user-custom");
     const workspace = path.join(dir, "user-workspace");
+    const legacy = runtime.legacyProjectDir(workspace);
+    assert.equal(fs.existsSync(legacy), false);
     const project = getProjectDir(workspace);
+    assert.equal(legacy, project);
     assert.equal(project, runtime.getProjectDir(workspace));
     assert.match(project, new RegExp(`/projects/[a-f0-9]{16}$`));
     assert.equal(fs.statSync(project).isDirectory(), true);

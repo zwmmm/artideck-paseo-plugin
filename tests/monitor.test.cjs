@@ -38,7 +38,7 @@ async function fixture(t, onEvent, overrides = {}) {
   await new Promise((resolve) => server.listen(socketPath, resolve));
   const binding = { project: home, artifact: "document/plan" };
   const channel = startMonitorChannel({ agentId: "agent-1", bindings: [binding], socketPath, serverHome: home,
-    retryMs: 20, subscribe: async (value) => { subscriptions.push(value); }, onEvent, ...overrides });
+    retryMs: 20, subscribe: async (value) => { subscriptions.push(value); await overrides.attempt?.(value); }, onEvent, ...overrides });
   t.after(async () => {
     channel.close();
     for (const socket of sockets) socket.destroy();
@@ -106,7 +106,8 @@ test("HTTP 订阅使用 server-info key 和项目 header，非成功状态抛错
     req.on("data", (chunk) => body += chunk);
     req.on("end", () => {
       requests.push({ url: req.url, project: req.headers["x-ryugi-project"], body: JSON.parse(body) });
-      res.writeHead(requests.length === 1 ? 204 : 503).end();
+      if (requests.length === 3) res.writeHead(400).end(JSON.stringify({ error: "needs {host, session, project, artifact}", key: "secret" }));
+      else res.writeHead(requests.length === 1 ? 204 : 503).end();
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -116,6 +117,11 @@ test("HTTP 订阅使用 server-info key 和项目 header，非成功状态抛错
   await subscribeMonitor(home, subscription);
   assert.deepEqual(requests[0], { url: "/api/agent/subscribe?key=a%2Fb", project: encodeURIComponent(subscription.project), body: subscription });
   await assert.rejects(subscribeMonitor(home, subscription), /503/);
+  await assert.rejects(subscribeMonitor(home, { ...subscription, artifact: "verify/check" }), error => {
+    assert.match(error.message, /400.*needs/);
+    assert.doesNotMatch(error.message, /secret|项目/);
+    return true;
+  });
 });
 
 
@@ -128,4 +134,60 @@ test("所有工件类型的反馈都能投递并确认", async (t) => {
   for (let i = 0; i < kinds.length; i++) f.event(i + 1, { artifact: `${kinds[i]}/example` });
   await until(() => f.messages.filter((message) => message.t === 'delivered').length === kinds.length);
   assert.deepEqual(deliveries, kinds.map((kind) => `${kind}/example`));
+});
+
+test("单项持续失败时其他项目仍订阅，刷新不重复调度，移除后停止重试", async (t) => {
+  const errors = [];
+  const f = await fixture(t, async () => {}, {
+    attempt: async ({ project }) => {
+      if (project === "/private/b") throw new Error("Artideck subscription failed: 400 key=secret");
+    },
+    onError: (error) => errors.push(error.message),
+  });
+  const bindings = [f.binding, { ...f.binding, project: "/private/b" }, { ...f.binding, project: "/private/c" }];
+  f.channel.updateBindings(bindings);
+  await until(() => errors.length > 0);
+  for (let i = 0; i < 10; i++) f.channel.updateBindings(bindings);
+  await until(() => f.subscriptions.filter(x => x.project === "/private/b").length >= 2);
+  assert.equal(f.subscriptions.filter(x => x.project === "/private/c").length, 1);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /400/);
+  assert.match(errors[0], /document\/plan/);
+  assert.doesNotMatch(errors[0], /private|secret/);
+  f.channel.updateBindings([f.binding]);
+  const count = f.subscriptions.length;
+  await delay(100);
+  assert.equal(f.subscriptions.length, count);
+});
+
+test("重连补收断线未读，重复投递只回执，撤回独立通知", async (t) => {
+  const events = [];
+  const f = await fixture(t, async (event) => events.push(event));
+  f.event(1);
+  await until(() => f.messages.some(m => m.t === "delivered"));
+  f.sockets.at(-1).destroy();
+  await until(() => f.subscriptions.length === 2);
+  f.event(1);
+  f.event(2, { unread: 2 });
+  f.event(3, { withdrawn: true });
+  await until(() => f.messages.filter(m => m.t === "delivered").length === 4);
+  assert.deepEqual(events.map(e => e.withdrawn || e.unread), [1, 2, true]);
+});
+
+test("verify 参数被拒绝时等待重连，重连后重新尝试", async (t) => {
+  const errors = [];
+  const f = await fixture(t, async () => {}, {
+    attempt: async ({ artifact }) => {
+      if (artifact === "verify/check") throw new Error("Artideck subscription failed: 400 needs {host, session, project, artifact}");
+    },
+    onError: error => errors.push(error.message),
+  });
+  const binding = { ...f.binding, artifact: "verify/check" };
+  f.channel.updateBindings([binding]);
+  await until(() => errors.length === 1);
+  await delay(100);
+  assert.equal(f.subscriptions.length, 2);
+  f.sockets.at(-1).destroy();
+  await until(() => errors.length === 2);
+  assert.equal(f.subscriptions.length, 3);
 });

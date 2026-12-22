@@ -26,7 +26,7 @@ export function artideckInstructions(runtime: Runtime, projectDir: string, cwd: 
   ].join("\n");
 }
 
-export function createArtideckTool(runtime: Runtime, projectDir: string, onStart: (output: string) => Promise<void>) {
+export function createArtideckTool(runtime: Runtime, projectDir: string, onStart: (output: string, project: string) => Promise<void>) {
   return defineAgentTool({
     name: "artideck",
     title: "Artideck",
@@ -54,7 +54,13 @@ export function createArtideckTool(runtime: Runtime, projectDir: string, onStart
         // The CLI uses these exit codes for actionable/pending workflow outcomes.
         isError = ![2, 3, 4].includes(Number(failure.code));
       }
-      if (args[0] === "start" && !isError && !signal.aborted) await onStart(output);
+      if (args[0] === "start" && !isError && !signal.aborted) {
+        const flags = args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
+        const index = flags.findIndex((arg) => /^--project-dir(=|$)/.test(arg));
+        const project = index < 0 ? projectDir : flags[index] === "--project-dir"
+          ? flags[index + 1] : flags[index].slice("--project-dir=".length);
+        await onStart(output, path.resolve(projectDir, project || "."));
+      }
       return { text: output, isError };
     },
   });
