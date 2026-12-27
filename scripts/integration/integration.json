@@ -1,0 +1,11 @@
+{
+  "manifest": 1,
+  "name": "paseo",
+  "label": "Paseo",
+  "command": ["node", "feedback.mjs"],
+  "conversation": {
+    "id": "PASEO_ARTIDECK_SESSION",
+    "context": { "home": "PASEO_ARTIDECK_HOME" },
+    "envPrefix": "PASEO_ARTIDECK_"
+  }
+}

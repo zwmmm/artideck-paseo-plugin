@@ -5,44 +5,17 @@ import { useTranslation, type PluginTimelineItemProps } from "@getpaseo/plugin/c
 import { z } from "zod";
 import { messages } from "./messages.js";
 
-export const monitorNoticeSchema = z.object({
-  type: z.enum(["ryugi-comments", "ryugi-choices", "ryugi-answers"]),
-  withdrawn: z.boolean(),
-  count: z.number().int().positive().optional(),
-  text: z.string(),
-});
+export const monitorNoticeSchema = z.object({ text: z.string() });
 
-type Notice = z.output<typeof monitorNoticeSchema>;
-type Translate = ReturnType<typeof useTranslation<typeof messages.resources.en>>["t"];
-
-export function parseMonitorNotice(text: string): Notice | undefined {
-  const lines = text.split("\n");
-  const header = /^(?:Artideck|Ryugi) monitor: (ryugi-comments|ryugi-choices|ryugi-answers)(?:（用户已撤回提交）)?$/.exec(lines[0]);
-  if (!header) return;
-  let event;
-  try { event = JSON.parse(lines[2]); } catch { return; }
-  if (!event || event.type !== header[1] || typeof event.project !== "string" || typeof event.artifact !== "string") return;
-  const count = event.type === "ryugi-answers" ? event.questions : event.unread;
-  return {
-    type: header[1] as Notice["type"],
-    withdrawn: event.withdrawn === true,
-    ...(Number.isSafeInteger(count) && count > 0 ? { count } : {}),
-    text,
-  };
-}
-
-export function noticeSummary(notice: Notice, t: Translate) {
-  if (notice.type === "ryugi-choices") return t(notice.withdrawn ? "notice.choicesWithdrawn" : "notice.choices");
-  if (notice.type === "ryugi-answers" && notice.withdrawn) return t("notice.answersWithdrawn");
-  const key = notice.type === "ryugi-answers" ? "notice.answers" : "notice.comments";
-  return notice.count ? t(`${key}Count`, { count: notice.count }) : t(key);
+export function parseMonitorNotice(text: string) {
+  if (text.startsWith("[Artideck] ")) return { text };
 }
 
 export function MonitorNotice({ item, theme }: PluginTimelineItemProps<z.output<typeof monitorNoticeSchema>>) {
   const [expanded, setExpanded] = useState(false);
   const [hovered, setHovered] = useState(false);
   const { t } = useTranslation(messages);
-  const summary = noticeSummary(item.data, t);
+  const summary = t("notice");
   const active = hovered || expanded;
   const color = active ? theme.colors.foreground : theme.colors.foregroundMuted;
   return (

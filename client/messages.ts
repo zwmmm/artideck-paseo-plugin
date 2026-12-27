@@ -11,6 +11,7 @@ export const messages = defineTranslations({
       verify: "Verification",
       report: "Data report",
       storyboard: "Storyboard",
+      table: "Table",
       runtime: {
         settings: "Settings",
         title: "Artideck runtime",
@@ -64,17 +65,7 @@ export const messages = defineTranslations({
         stopFailed: "Could not close the tunnel. Try again.",
         stop: "Stop tunnel",
       },
-      notice: {
-        comments: "Artideck · New comments received",
-        commentsCount_one: "Artideck · {{count}} new comment received",
-        commentsCount_other: "Artideck · {{count}} new comments received",
-        choices: "Artideck · Choices submitted",
-        choicesWithdrawn: "Artideck · Choices withdrawn",
-        answers: "Artideck · Answers submitted",
-        answersCount_one: "Artideck · Answer to {{count}} question submitted",
-        answersCount_other: "Artideck · Answers to {{count}} questions submitted",
-        answersWithdrawn: "Artideck · Answers withdrawn",
-      },
+      notice: "Artideck · Feedback notification",
     },
     "zh-CN": {
       document: "文档",
@@ -85,6 +76,7 @@ export const messages = defineTranslations({
       verify: "验证报告",
       report: "数据报告",
       storyboard: "分镜",
+      table: "表格",
       runtime: {
         settings: "设置",
         title: "Artideck 运行时",
@@ -138,15 +130,7 @@ export const messages = defineTranslations({
         stopFailed: "关闭隧道失败，请重试。",
         stop: "关闭隧道",
       },
-      notice: {
-        comments: "Artideck · 收到新评论",
-        commentsCount_other: "Artideck · 收到 {{count}} 条新评论",
-        choices: "Artideck · 已提交方案选择",
-        choicesWithdrawn: "Artideck · 已撤回方案选择",
-        answers: "Artideck · 已提交回答",
-        answersCount_other: "Artideck · 已提交 {{count}} 个问题的回答",
-        answersWithdrawn: "Artideck · 已撤回回答",
-      },
+      notice: "Artideck · 反馈通知",
     },
   },
 });

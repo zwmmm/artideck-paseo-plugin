@@ -9,7 +9,11 @@ import { artifactTypes } from "../shared/artifacts.js";
 
 const execFileAsync = promisify(execFile);
 
-type Artifact = { artifact: string; url: string; pending?: boolean };
+type Artifact = { artifact: string; url: string };
+
+export function artifactLinks(text: string) {
+  return text.match(/\bhttp:\/\/(?:\[[\da-f:]+\]|[^\s/()[\]<>"'`（）【】“”‘’，。；！？]+)[^\s()[\]<>"'`（）【】“”‘’，。；！？]*/gi) ?? [];
+}
 
 function hasBoardContent(dir: string) {
   try {
@@ -30,55 +34,52 @@ export class RealArtideckBridge {
 
   private async run(args: string[]) {
     const runtime = this.cli ? undefined : getPrivateRuntime();
-    const cli = this.cli || runtime!.cliPath;
-    const options = { maxBuffer: 8 * 1024 * 1024, env: runtime?.env };
-    const result = cli.endsWith(".js") || cli.endsWith(".cjs")
-      ? await execFileAsync("node", [cli, ...args], options)
-      : await execFileAsync(cli, args, options);
-    const parsed = JSON.parse(result.stdout);
-    if (parsed.outcome !== "success") throw new Error(parsed.error?.message || "Artideck 命令失败");
-    return parsed;
+    const cli = this.cli ?? runtime!.cliPath;
+    const result = await execFileAsync("node", [cli, ...args, "--json"], { maxBuffer: 8 * 1024 * 1024, env: runtime?.env });
+    const { outcome, data, error } = JSON.parse(result.stdout);
+    if (outcome === "success" || (args[0] === "start" && outcome === "attention" && data?.status === "running")) return data;
+    throw new Error(error?.message || "Artideck 命令失败");
   }
 
-  async startUrl(projectDir: string, artifact?: string): Promise<string> {
-    const args = ["start", "--background", "--no-open", "--project-dir", projectDir];
-    if (artifact) args.push("--artifact", artifact);
-    const { data } = await this.run([...args, "--json"]);
-    return data.url;
+  async startUrl(projectDir: string): Promise<string> {
+    const data = await this.run(["start", "--background", "--no-open", "--project-dir", projectDir]);
+    return data.localUrl ?? data.url;
   }
 
   async sessionArtifacts(projectDir: string, texts: string[]) {
-    const artifactDirs = [".artideck", ".ryugi"]
-      .map((folder) => path.join(projectDir, folder, "artifacts"))
-      .filter((dir) => fs.existsSync(dir));
-    if (!artifactDirs.length) return [];
-    const { data } = await this.run(["get", "--project-dir", projectDir, "--json"]);
-    const paths = new Set<string>();
+    const root = path.join(projectDir, ".artideck", "artifacts");
+    if (!fs.existsSync(root)) return [];
+    const paths = new Map<string, string>();
     for (const text of texts) {
-      for (const match of text.matchAll(/\bhttp:\/\/(?:\[[\da-f:]+\]|[^\s/()[\]<>"'`（）【】“”‘’，。；！？]+)[^\s()[\]<>"'`（）【】“”‘’，。；！？]*/gi)) {
-        const url = URL.parse(match[0]);
-        if (url && !url.username && !url.password && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
-          paths.add(url.pathname);
+      for (const link of artifactLinks(text)) {
+        if (!URL.canParse(link)) continue;
+        const url = new URL(link);
+        if (!url.username && !url.password && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+          const page = /^(\/document\/[^/]+)(\/[a-z0-9][a-z0-9-]*)$/.exec(url.pathname);
+          const key = page?.[1] ?? url.pathname;
+          if (!paths.has(key)) paths.set(key, page?.[2] ?? "");
         }
       }
     }
+    if (!paths.size) return [];
+    const data = await this.run(["get", "--project-dir", projectDir]);
     const artifacts: Artifact[] = [];
+    let local: URL | undefined;
     for (const { artifact } of data.items as Array<{ artifact: string }>) {
       if (!artifactTypes.some((type) => artifact.startsWith(`${type}/`))) continue;
-      const idFile = artifactDirs
-        .map((dir) => path.join(dir, artifact, ".artifact-id"))
-        .find((file) => fs.existsSync(file));
-      if (!idFile) continue;
+      const idFile = path.join(root, artifact, ".artifact-id");
+      if (!fs.existsSync(idFile)) continue;
       const id = fs.readFileSync(idFile, "utf8").trim();
       const type = artifact.split("/")[0];
-      if (!id || !paths.has(`/${type}/${id}`)) continue;
-      const item: Artifact = { artifact, url: await this.startUrl(projectDir, artifact) };
-      if (type === "artboard" && !hasBoardContent(path.dirname(idFile))) item.pending = true;
-      artifacts.push(item);
+      const page = paths.get(`/${type}/${id}`);
+      if (!id || page === undefined) continue;
+      if (type === "artboard" && !hasBoardContent(path.dirname(idFile))) continue;
+      local ??= new URL(await this.startUrl(projectDir));
+      local.pathname = `/${type}/${id}${page}`;
+      artifacts.push({ artifact, url: local.href });
     }
     return artifacts;
   }
-
 }
 
 export const realArtideckBridge = new RealArtideckBridge();

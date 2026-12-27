@@ -9,7 +9,7 @@ const originalLoad = Module._load;
 let serverHome;
 const remoteOpens = [];
 Module._load = function (name, ...args) {
-  if (name === "./server/privateRuntime.js") return { getPrivateRuntime: () => ({ runtimeDir: "/private", serverHome, getProjectDir: (project) => typeof project === "string" ? project : serverHome + "/" + project.projectId }) };
+  if (name === "./server/privateRuntime.js") return { getPrivateRuntime: () => ({ runtimeDir: "/private", serverHome, getProjectDir: (project) => serverHome + "/" + project.projectId }) };
   if (name === "./server/quickTunnel.js") {
     const actual = originalLoad.call(this, name, ...args);
     return {
@@ -35,7 +35,6 @@ Module._load = function (name, ...args) {
     };
   }
   if (name === "./server/workflowIntegration.js") return {};
-  if (name === "./server/monitorSessions.js") return { createMonitorSessions: () => ({ bind() {}, remove() {}, close() {} }) };
   return originalLoad.call(this, name, ...args);
 };
 const server = require("../index.server.ts").default;
@@ -46,7 +45,7 @@ test("只将会话交付的工件归属给该会话", async () => {
   const oldArtifacts = realArtideckBridge.sessionArtifacts;
   try {
     serverHome = dir;
-    const artDir = path.join(dir, "prj_a/.ryugi/artifacts/artboard/login");
+    const artDir = path.join(dir, "prj_a/.artideck/artifacts/artboard/login");
     fs.mkdirSync(artDir, { recursive: true });
     fs.writeFileSync(path.join(artDir, ".artifact-id"), "actual-id");
     const cli = path.join(dir, "fake.cjs");
@@ -133,10 +132,10 @@ test("未在设置开启隧道时远程入口返回原地址，开启后返回�
   assert.deepEqual(await open({ url: localUrl }), { url: localUrl });
 });
 
-test("发现全部八类工件，仅打开当前会话引用的本地页面", async () => {
+test("发现全部九类工件，仅打开当前会话引用的本地页面", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-types-"));
   try {
-    const kinds = ['document', 'artboard', 'html', 'slides', 'whiteboard', 'verify', 'report', 'storyboard'];
+    const kinds = ['document', 'artboard', 'html', 'slides', 'whiteboard', 'verify', 'report', 'storyboard', 'table'];
     const items = kinds.map((kind) => ({ artifact: `${kind}/example` }));
     items.push({ artifact: 'html/unreferenced' });
     for (const { artifact } of items) {
@@ -150,10 +149,24 @@ test("发现全部八类工件，仅打开当前会话引用的本地页面", as
       fs.writeFileSync(path.join(folder, '.artifact-id'), artifact === 'html/unreferenced' ? 'other-id' : `${artifact.split('/')[0]}-id`);
     }
     const cli = path.join(dir, 'fake.cjs');
-    fs.writeFileSync(cli, `const args=process.argv.slice(2);const type=args[args.indexOf('--artifact')+1]?.split('/')[0];console.log(JSON.stringify({outcome:'success',data:args[0]==='get'?{items:${JSON.stringify(items)}}:{url:'http://localhost:27419/'+type+'/'+type+'-id?key=test'}}));`);
+    const starts = path.join(dir, 'starts');
+    fs.writeFileSync(cli, `
+      if (process.argv[2] === 'get') {
+        console.log(JSON.stringify({outcome:'success',data:{items:${JSON.stringify(items)}}}));
+      } else {
+        require('fs').appendFileSync(${JSON.stringify(starts)}, 'start\\n');
+        console.log(JSON.stringify({outcome:'success',data:{url:'https://example.com',localUrl:'http://localhost:27419/?key=test'}}));
+      }
+    `);
     const bridge = new RealArtideckBridge(cli);
     const references = kinds.map((kind) => `http://localhost:27419/${kind}/${kind}-id?key=test#section`);
+    assert.deepEqual(await bridge.sessionArtifacts(dir, ['http://localhost:27319/document/document-id/brief?key=old']), [
+      { artifact: 'document/example', url: 'http://localhost:27419/document/document-id/brief?key=test' },
+    ]);
+    assert.deepEqual(await bridge.sessionArtifacts(dir, ['http://localhost:27319/document/document-id/brief/extra']), []);
+    fs.writeFileSync(starts, '');
     const found = await bridge.sessionArtifacts(dir, references);
+    assert.equal(fs.readFileSync(starts, 'utf8'), 'start\n');
     assert.deepEqual(found, kinds.map((kind) => ({ artifact: `${kind}/example`, url: `http://localhost:27419/${kind}/${kind}-id?key=test` })));
     assert.deepEqual(await bridge.sessionArtifacts(dir, ['http://localhost:27419/html/html-id/extra', 'https://localhost:27419/slides/slides-id']), []);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -171,7 +184,7 @@ test("设置可以在没有会话和 server-info 时启动 Artideck 隧道", asy
   const calls = path.join(serverHome, "calls.json");
   fs.writeFileSync(cli, `
     require("node:fs").writeFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)));
-    console.log(JSON.stringify({ outcome: "success", data: { url: "http://localhost:27525/?key=fixture-secret" } }));
+    console.log(JSON.stringify({ outcome: "attention", data: { status: "running", localUrl: "http://localhost:27525/?key=fixture-secret" } }));
   `);
   const bridge = new RealArtideckBridge(cli);
   realArtideckBridge.startUrl = bridge.startUrl.bind(bridge);

@@ -1,6 +1,6 @@
 {
   "name": "artideck-paseo-plugin",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "files": [
     "paseo-plugin.json",
     "OVERVIEW.md",
@@ -28,7 +28,7 @@
     "typescript": "^5.9.3",
     "zod": "^4.4.3"
   },
-  "description": "Open Artideck documents and artboards from Paseo and send feedback back to the Agent session that created them.",
+  "description": "Open Artideck documents and artboards from Paseo and send feedback back to the last Agent session to start or check each artifact.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zwmmm/artideck-paseo-plugin.git"

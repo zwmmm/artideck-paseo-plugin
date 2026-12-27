@@ -3,68 +3,59 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
-const { getPrivateRuntime, getProjectDir, getRuntimeRelease, readRuntimeRelease } = require("../server/privateRuntime.ts");
+const { getPrivateRuntime, getRuntimeRelease } = require("../server/privateRuntime.ts");
 
-const FIXTURE_VERSION = "1.117.1";
+const FIXTURE_VERSION = "2.3.17";
 const FIXTURE_COMMIT = "1234567890abcdef1234567890abcdef12345678";
 
 function fixture(dir, {
-  packageName = "artideck",
-  entrySkill = "using-adeck",
   version = FIXTURE_VERSION,
   workflowCommit = FIXTURE_COMMIT,
 } = {}) {
-  const pkg = path.join(dir, "node_modules", packageName);
+  const pkg = path.join(dir, "node_modules", "artideck");
   fs.mkdirSync(path.join(pkg, "dist"), { recursive: true });
   fs.writeFileSync(path.join(pkg, "package.json"), JSON.stringify({ version }));
   fs.writeFileSync(path.join(pkg, "dist", "cli.cjs"), "");
-  for (const name of [entrySkill, "brainstorming", "artifacts", "executing-specs"]) {
+  for (const name of ["route", "brainstorming", "artifacts", "executing-specs"]) {
     const skills = path.join(dir, "workflow", "skills", name);
     fs.mkdirSync(skills, { recursive: true });
     fs.writeFileSync(path.join(skills, "SKILL.md"), `# ${name}`);
   }
-  fs.writeFileSync(path.join(dir, "runtime.json"), JSON.stringify({ package: packageName, version, workflowCommit }));
+  fs.writeFileSync(path.join(dir, "runtime.json"), JSON.stringify({ package: "artideck", version, workflowCommit }));
 }
 
 test("专用运行时使用底层 CLI 和隔离服务状态，不改变当前进程环境", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-runtime-test-"));
-  const previous = process.env.PASEO_RYUGI_RUNTIME_DIR;
+  const previous = process.env.PASEO_ARTIDECK_RUNTIME_DIR;
   const originalCli = process.env.RYUGI_CLI_PATH;
   const originalHome = process.env.RYUGI_SERVER_HOME;
-  const customKeys = ["RYUGI_HUB_SOCKET", "RYUGI_ARTIFACTS_PORTS", "RYUGI_ARTIFACTS_BOARD_PORTS", "RYUGI_INSTALL_ROOT", "RYUGI_MANAGED_RUNTIME", "RYUGI_CUSTOM_USER_CONFIG"];
+  const customKeys = ["PASEO_ARTIDECK_SESSION", "PASEO_ARTIDECK_HOME", "RYUGI_ARTIFACTS_PORTS", "RYUGI_ARTIFACTS_BOARD_PORTS", "RYUGI_INSTALL_ROOT", "RYUGI_MANAGED_RUNTIME", "RYUGI_CUSTOM_USER_CONFIG"];
   const originals = Object.fromEntries(customKeys.map((key) => [key, process.env[key]]));
   for (const key of customKeys) process.env[key] = "user-custom";
-  let socketDir;
   try {
     fixture(dir);
-    process.env.PASEO_RYUGI_RUNTIME_DIR = dir;
+    process.env.PASEO_ARTIDECK_RUNTIME_DIR = dir;
     const runtime = getPrivateRuntime();
-    socketDir = runtime.env.RYUGI_RUNTIME_DIR;
     assert.equal(runtime.cliPath, path.join(dir, "node_modules/artideck/dist/cli.cjs"));
     assert.equal(runtime.skillsDir, path.join(dir, "workflow/skills"));
     assert.equal(runtime.serverHome, path.join(dir, "state/server"));
     assert.equal(runtime.env.RYUGI_CLI_PATH, runtime.cliPath);
     assert.equal(runtime.env.RYUGI_SERVER_HOME, runtime.serverHome);
+    const broken = path.join(dir, "releases", "2.5.0");
+    fixture(broken, { version: "2.5.0" });
+    fs.unlinkSync(path.join(broken, "workflow/skills/route/SKILL.md"));
+    assert.equal(getRuntimeRelease(dir).version, FIXTURE_VERSION);
+    assert.equal(runtime.env.PASEO_ARTIDECK_SESSION, undefined);
+    assert.equal(runtime.env.PASEO_ARTIDECK_HOME, undefined);
     assert.equal(runtime.env.PATH, process.env.PATH);
     assert.equal(runtime.env.HOME, process.env.HOME);
     assert.equal(runtime.runtimeDir, dir);
-    assert.equal(runtime.env.RYUGI_HUB_SOCKET, runtime.socketPath);
-    assert.match(path.basename(runtime.socketPath), /^hub-[a-f0-9]{12}\.sock$/);
     assert.equal(runtime.env.RYUGI_ARTIFACTS_PORTS, "27419,27420,27421");
     assert.equal(runtime.env.RYUGI_ARTIFACTS_BOARD_PORTS, "27429,27430,27431");
     for (const key of ["RYUGI_INSTALL_ROOT", "RYUGI_MANAGED_RUNTIME", "RYUGI_CUSTOM_USER_CONFIG"]) assert.equal(runtime.env[key], undefined);
     for (const key of customKeys) assert.equal(process.env[key], "user-custom");
-    const workspace = path.join(dir, "user-workspace");
-    const project = getProjectDir(workspace);
-    assert.equal(project, runtime.getProjectDir(workspace));
-    assert.match(project, new RegExp(`/projects/[a-f0-9]{16}$`));
-    assert.equal(fs.statSync(project).isDirectory(), true);
-    assert.equal(fs.existsSync(workspace), false);
-    assert.notEqual(project, getProjectDir(`${workspace}-other`));
     assert.equal(process.env.RYUGI_CLI_PATH, originalCli);
     assert.equal(process.env.RYUGI_SERVER_HOME, originalHome);
-    assert.ok(Buffer.byteLength(runtime.socketPath) < 104);
-    assert.equal(getPrivateRuntime().env.RYUGI_RUNTIME_DIR, socketDir);
     fs.writeFileSync(path.join(dir, "node_modules/artideck/package.json"), JSON.stringify({ version: "0.0.0" }));
     assert.throws(getPrivateRuntime, /npm run setup:runtime/);
     fixture(dir);
@@ -75,10 +66,9 @@ test("专用运行时使用底层 CLI 和隔离服务状态，不改变当前进
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
-    if (previous === undefined) delete process.env.PASEO_RYUGI_RUNTIME_DIR;
-    else process.env.PASEO_RYUGI_RUNTIME_DIR = previous;
+    if (previous === undefined) delete process.env.PASEO_ARTIDECK_RUNTIME_DIR;
+    else process.env.PASEO_ARTIDECK_RUNTIME_DIR = previous;
     fs.rmSync(dir, { recursive: true, force: true });
-    if (socketDir) fs.rmSync(socketDir, { recursive: true, force: true });
   }
 });
 
@@ -92,9 +82,11 @@ test("同一 Paseo 项目的会话跨 worktree 共享工件，改名保持目录
     if (previous === undefined) delete process.env.PASEO_ARTIDECK_RUNTIME_DIR;
     else process.env.PASEO_ARTIDECK_RUNTIME_DIR = previous;
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.rmSync(runtime.env.RYUGI_RUNTIME_DIR, { recursive: true, force: true });
   });
-  fs.writeFileSync(runtime.cliPath, 'console.log(process.cwd())');
+  const { conversation } = require("../scripts/integration/integration.json");
+  fs.writeFileSync(runtime.cliPath, `console.log(JSON.stringify({
+    cwd: process.cwd(), agent: process.env.${conversation.id}, home: process.env.${conversation.context.home}
+  }))`);
   const hooks = {};
   const cleanup = require("../index.server.ts").default({
     registerSettings: () => ({ subscribe: () => () => {} }),
@@ -105,13 +97,15 @@ test("同一 Paseo 项目的会话跨 worktree 共享工件，改名保持目录
   const open = async (projectId, cwd, projectDisplayName = "用户中心") => {
     const ws = { projectId, projectDisplayName, workspaceDirectory: cwd, projectRootPath: "/repo" };
     const request = { purpose: "interactive", workspaceId: cwd, agentId: cwd, cwd, tools: [] };
-    const agent = { current: () => ({ workspaceId: cwd }), timeline: { refetch: async () => ({ entries: [] }) } };
-    const paseo = { workspaces: { ref: () => ({ current: () => ws }) }, agents: { ref: () => agent } };
+    const paseo = { workspaces: { ref: () => ({ current: () => ws }) } };
     const session = await hooks["agent.open.before"]({ request }, { paseo });
     assert.ok(session.appendSystemPrompt[0].includes(`Source workspace: ${cwd}.`));
     const result = await session.tools[0].execute({ args: ["get"] }, { signal: new AbortController().signal });
     assert.equal(result.isError, false);
-    return result.text.trim();
+    const data = JSON.parse(result.text);
+    assert.equal(data.agent, request.agentId);
+    assert.equal(data.home, process.env.PASEO_HOME || path.join(os.homedir(), ".paseo"));
+    return data.cwd;
   };
   const main = await open("prj_a", "/repo");
   assert.equal(await open("prj_a", "/worktrees/feature"), main);
@@ -123,34 +117,9 @@ test("同一 Paseo 项目的会话跨 worktree 共享工件，改名保持目录
   await assert.rejects(open("", "/missing-id"), /项目 ID/);
 });
 
-test("兼容旧版 ryugi-artifacts 与 using-ryugi 运行时布局", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ryugi-legacy-runtime-"));
-  try {
-    fixture(dir, { packageName: "ryugi-artifacts", entrySkill: "using-ryugi", version: "1.108.1" });
-    const release = readRuntimeRelease(dir, "1.108.1");
-    assert.equal(release.cliPath, path.join(dir, "node_modules/ryugi-artifacts/dist/cli.cjs"));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("运行时校验只认版本号，不依赖 skill 布局", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-version-only-"));
-  try {
-    fixture(dir, { entrySkill: "route", version: "1.121.0" });
-    fs.rmSync(path.join(dir, "workflow", "skills"), { recursive: true, force: true });
-    const release = readRuntimeRelease(dir, "1.121.0");
-    assert.equal(release.version, "1.121.0");
-    assert.equal(release.cliPath, path.join(dir, "node_modules/artideck/dist/cli.cjs"));
-    assert.equal(release.skillsDir, path.join(dir, "workflow/skills"));
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-const PINNED_VERSION = "1.122.0";
-const PINNED_COMMIT = "b29b7dae01c118718093d40426aaefa1967b3516";
-const NEWER_RELEASE = "1.200.0";
+const PINNED_VERSION = "2.3.17";
+const PINNED_COMMIT = "5142c03c2603fd2a85dc3f240bf51bae4598018a";
+const NEWER_RELEASE = "2.4.0";
 
 async function setupFixture(t) {
   const { setupRuntime } = await import("../scripts/setup-runtime.mjs");
@@ -161,7 +130,7 @@ async function setupFixture(t) {
   const calls = [];
   let head;
   const options = { checkoutCommit: PINNED_COMMIT };
-  function run(command, args) {
+  function run(command, args, optionsForRun) {
     calls.push([command, ...args]);
     if (command === "npm") {
       assert.equal(args[0], "ci");
@@ -176,11 +145,19 @@ async function setupFixture(t) {
       fs.writeFileSync(path.join(packageDir, "package.json"), JSON.stringify({ version: PINNED_VERSION }));
       fs.writeFileSync(path.join(packageDir, "dist/cli.cjs"), "locked package");
       if (options.installError) throw options.installError;
+    } else if (command === "node") {
+      assert.equal(optionsForRun.env.RYUGI_SERVER_HOME, path.join(dir, "state/server"));
     } else {
       assert.deepEqual(args.slice(0, 4), ["-c", "core.hooksPath=/dev/null", "-C", workflow]);
       switch (args[4]) {
         case "init": fs.mkdirSync(path.join(workflow, ".git")); break;
-        case "checkout": head = options.checkoutCommit; break;
+        case "checkout": {
+          head = options.checkoutCommit;
+          const route = path.join(workflow, "skills/route");
+          fs.mkdirSync(route, { recursive: true });
+          fs.writeFileSync(path.join(route, "SKILL.md"), "# Route");
+          break;
+        }
         case "rev-parse":
           if (!head) throw new Error("missing HEAD");
           return `${head}
@@ -196,13 +173,14 @@ test("首次设置只从锁文件安装，并按完整提交设置 workflow，�
   const { dir, manifestPath, calls, setup } = await setupFixture(t);
   assert.equal(setup(), dir);
   const git = ["git", "-c", "core.hooksPath=/dev/null", "-C", path.join(dir, "workflow")];
+  const integration = ["node", path.join(dir, "node_modules/artideck/dist/cli.cjs"), "integration", "add", path.resolve(__dirname, "../scripts/integration")];
   assert.deepEqual(calls, [
     ["npm", "ci", "--prefix", dir, "--ignore-scripts", "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org/"],
     [...git, "init"],
-    [...git, "rev-parse", "HEAD"],
     [...git, "fetch", "--depth", "1", "https://github.com/Innei/artideck.git", PINNED_COMMIT],
     [...git, "checkout", "--detach", PINNED_COMMIT],
     [...git, "rev-parse", "HEAD"],
+    integration,
   ]);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.package, "artideck");
@@ -210,7 +188,7 @@ test("首次设置只从锁文件安装，并按完整提交设置 workflow，�
   assert.equal(manifest.workflowCommit, PINNED_COMMIT);
   calls.length = 0;
   setup();
-  assert.deepEqual(calls, [[...git, "rev-parse", "HEAD"]]);
+  assert.deepEqual(calls, [[...git, "rev-parse", "--verify", "--quiet", "HEAD"], integration]);
 });
 
 test("首次设置替换同版本的旧安装，并继续选择已手动更新的更高版本", async (t) => {
@@ -258,9 +236,8 @@ test("修复安装失败后会重新运行 npm ci，即使 CLI 已写入", async
 
 test("手动更新同时启用新 CLI 和工作流，并保留原有工件及服务状态", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-update-test-"));
-  const previous = process.env.PASEO_RYUGI_RUNTIME_DIR;
-  const release = "1.200.0";
-  let socketDir;
+  const previous = process.env.PASEO_ARTIDECK_RUNTIME_DIR;
+  const release = "2.4.0";
   let breakWorkflow = true;
   let publishedVersion = release;
   let installs = 0;
@@ -281,12 +258,11 @@ test("手动更新同时启用新 CLI 和工作流，并保留原有工件及服
   };
   try {
     fixture(dir);
-    process.env.PASEO_RYUGI_RUNTIME_DIR = dir;
+    process.env.PASEO_ARTIDECK_RUNTIME_DIR = dir;
     const original = getPrivateRuntime();
-    socketDir = original.env.RYUGI_RUNTIME_DIR;
     assert.equal(original.version, FIXTURE_VERSION);
     const { updatePrivateRuntime } = require("../server/runtimeUpdate.ts");
-    const workspace = path.join(dir, "workspace");
+    const workspace = { projectId: "project", projectDisplayName: "App" };
     const project = original.getProjectDir(workspace);
     const artifact = path.join(project, "existing.txt");
     fs.writeFileSync(artifact, "original artifact");
@@ -302,7 +278,6 @@ test("手动更新同时启用新 CLI 和工作流，并保留原有工件及服
     assert.equal(updated.cliPath, path.join(dir, "releases", release, "node_modules/artideck/dist/cli.cjs"));
     assert.equal(updated.skillsDir, path.join(dir, "releases", release, "workflow/skills"));
     assert.equal(updated.serverHome, original.serverHome);
-    assert.equal(updated.socketPath, original.socketPath);
     assert.equal(updated.getProjectDir(workspace), project);
     assert.equal(fs.readFileSync(artifact, "utf8"), "original artifact");
     assert.ok(fs.existsSync(original.cliPath), "已打开的会话仍可使用原运行时");
@@ -313,9 +288,8 @@ test("手动更新同时启用新 CLI 和工作流，并保留原有工件及服
     assert.equal(installs, 2);
     assert.equal(getPrivateRuntime().version, release);
   } finally {
-    if (previous === undefined) delete process.env.PASEO_RYUGI_RUNTIME_DIR;
-    else process.env.PASEO_RYUGI_RUNTIME_DIR = previous;
+    if (previous === undefined) delete process.env.PASEO_ARTIDECK_RUNTIME_DIR;
+    else process.env.PASEO_ARTIDECK_RUNTIME_DIR = previous;
     fs.rmSync(dir, { recursive: true, force: true });
-    if (socketDir) fs.rmSync(socketDir, { recursive: true, force: true });
   }
 });

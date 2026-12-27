@@ -1,12 +1,13 @@
 export const artifactFiles = {
-  document: "doc.xml",
-  artboard: "canvas.json",
-  html: "index.html",
-  slides: "index.html",
-  whiteboard: "scene.excalidraw",
-  verify: "verify.xml",
-  report: "report.tsx",
-  storyboard: "storyboard.xml",
+  document: ["doc.xml", "pages.json"],
+  artboard: ["canvas.json"],
+  html: ["index.html"],
+  slides: ["deck.xml"],
+  whiteboard: ["scene.excalidraw"],
+  verify: ["verify.xml"],
+  report: ["report.tsx"],
+  storyboard: ["storyboard.xml"],
+  table: ["columns.json", "rows.jsonl"],
 } as const;
 
 export type ArtifactType = keyof typeof artifactFiles;

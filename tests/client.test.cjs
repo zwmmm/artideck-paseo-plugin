@@ -118,11 +118,10 @@ test("插件在同一个设置页提供浏览器、远程访问和 Artideck 更�
     observer.update({ type: "agent_update", payload: { kind: "remove", agentId: helper.id } });
     assert.equal(backgroundPills.has(helper.id), false);
     assert.deepEqual([...active], ["artideck-artboard"]);
-    const text = 'Artideck monitor: ryugi-answers\n通知\n' + JSON.stringify({ type: 'ryugi-answers', project: '/project', artifact: 'document/test', questions: 4 });
+    const text = '[Artideck] document/test in /project has new comments. Use the adeck:artifacts skill: read them ...';
     const replacement = transformer.transform({ item: { type: 'user_message', text }, phase: 'complete' });
-    assert.equal(replacement.items[0].data.type, 'ryugi-answers');
-    assert.equal(replacement.items[0].data.count, 4);
-    assert.equal(replacement.items[0].data.text, text);
+    assert.deepEqual(replacement.items[0].data, { text });
+    assert.deepEqual(renderer.schema.parse({ text }), { text });
     assert.equal(renderer.kind, replacement.items[0].kind);
     assert.equal(transformer.transform({ item: { type: 'user_message', text: '正常的用户消息' }, phase: 'complete' }), undefined);
     assert.deepEqual([...active], ["artideck-artboard"]);
@@ -136,13 +135,13 @@ test("插件在同一个设置页提供浏览器、远程访问和 Artideck 更�
     onChange({ changed: true });
     await settle(); await settle();
     assert.deepEqual([...active], ["artideck-artboard"]);
-    const kinds = ['document', 'artboard', 'html', 'slides', 'whiteboard', 'verify', 'report', 'storyboard'];
+    const kinds = ['document', 'artboard', 'html', 'slides', 'whiteboard', 'verify', 'report', 'storyboard', 'table'];
     artifacts = kinds.map((kind) => ({ artifact: `${kind}/example`, url: `http://localhost/${kind}/actual-id?key=test` }));
     artifacts.push({ artifact: 'slides/second', url: 'http://localhost/slides/second-id' });
     onChange({ changed: true });
     await settle(); await settle();
     assert.deepEqual([...active].sort(), kinds.map((kind) => `artideck-${kind}`).sort());
-    const titles = ['文档', '画板', 'HTML', '幻灯片', '白板', '验证报告', '数据报告', '分镜'];
+    const titles = ['文档', '画板', 'HTML', '幻灯片', '白板', '验证报告', '数据报告', '分镜', '表格'];
     for (let i = 0; i < kinds.length; i++) {
       const button = buttons.get(`artideck-${kinds[i]}`);
       assert.equal(runtime.resolve(button.title), titles[i]);
@@ -162,7 +161,7 @@ test("插件在同一个设置页提供浏览器、远程访问和 Artideck 更�
     await buttons.get('artideck-html').behavior.onPress();
     const fallback = renderScreen(undefined);
     assert.equal(fallback.props.children.props.href, 'http://localhost/html/updated-id?key=new');
-    assert.equal(opened.length, 10);
+    assert.equal(opened.length, 1 + kinds.length + 1);
     assert.deepEqual(external, []);
     assert.deepEqual([...settingsScreens.keys()], ["design"]);
     const design = settingsScreens.get("design");
@@ -195,7 +194,7 @@ test("插件在同一个设置页提供浏览器、远程访问和 Artideck 更�
     onBrowserChange({ browser: "paseo" });
     client.openScreen = (value) => { route = value; renderScreen(desktop); };
     await buttons.get('artideck-html').behavior.onPress();
-    assert.equal(opened.length, 11);
+    assert.equal(opened.length, kinds.length + 3);
     probe = "http://127.0.0.1:49152/this-host";
     onChange({ changed: true });
     await settle();

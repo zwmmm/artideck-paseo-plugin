@@ -2,38 +2,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { artifactFiles } from "../shared/artifacts.js";
 
-const watchedFiles = new Set<string>([...Object.values(artifactFiles), "comments.json", ".artifact-id"]);
-const stores = [".artideck", ".ryugi"] as const;
+const watchedFiles = new Set<string>([...Object.values(artifactFiles).flat(), "comments.json", ".artifact-id"]);
 
 export function watchArtifacts(projectDir: string, onChange: () => void) {
-  const targets = [
-    {
-      dir: projectDir,
-      recursive: false,
-      matches: (_event: string, file?: string) => !file || stores.includes(file.split(/[\\/]/)[0] as (typeof stores)[number]),
-    },
-    ...stores.flatMap((store) => {
-      const storeDir = path.join(projectDir, store);
-      const artifactsDir = path.join(storeDir, "artifacts");
-      return [
-        {
-          dir: storeDir,
-          recursive: false,
-          matches: (_event: string, file?: string) => !file || file.split(/[\\/]/)[0] === "artifacts",
-        },
-        {
-          dir: artifactsDir,
-          recursive: true,
-          matches: (event: string, file?: string) => {
-            if (file && file.split(/[\\/]/)[0] === ".state") return false;
-            if (file && /^artboard[\\/][^\\/]+[\\/]pages[\\/]/.test(file)) return true;
-            if (event !== "rename" && file && !watchedFiles.has(file.split(/[\\/]/).at(-1)!)) return false;
-            return true;
-          },
-        },
-      ];
-    }),
-  ];
+  const store = path.join(projectDir, ".artideck");
+  const targets = [projectDir, store, path.join(store, "artifacts")];
+
+  function matches(dir: string, event: string, file?: string) {
+    if (!file) return true;
+    const parts = file.split(/[\\/]/);
+    if (dir === projectDir) return parts[0] === ".artideck";
+    if (dir === store) return parts[0] === "artifacts";
+    if (parts[0] === ".state") return false;
+    if (parts[2] === "pages" && (parts[0] === "artboard" || parts[0] === "document")) return true;
+    return event === "rename" || watchedFiles.has(parts.at(-1)!);
+  }
+
   const watchers: Array<fs.FSWatcher | undefined> = [];
   const inodes: Array<number | undefined> = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -43,21 +27,21 @@ export function watchArtifacts(projectDir: string, onChange: () => void) {
     try { return fs.statSync(dir).ino; } catch { return undefined; }
   };
 
-  const refresh = (from: number) => {
-    for (let index = from; index < targets.length; index++) {
+  const refresh = () => {
+    for (let index = 0; index < targets.length; index++) {
       const target = targets[index];
-      const nextIno = statIno(target.dir);
+      const nextIno = statIno(target);
       if (watchers[index] && nextIno === inodes[index]) continue;
       watchers[index]?.close();
       watchers[index] = undefined;
       inodes[index] = undefined;
       try {
-        const watcher = fs.watch(target.dir, { recursive: target.recursive }, (event, name) => {
+        const watcher = fs.watch(target, { recursive: index === 2 }, (event, name) => {
           if (closed || watchers[index] !== watcher) return;
-          if (!target.matches(event, name?.toString())) return;
+          if (!matches(target, event, name?.toString())) return;
           clearTimeout(timer);
           timer = setTimeout(() => {
-            refresh(0);
+            refresh();
             onChange();
           }, 150);
         });
@@ -77,7 +61,7 @@ export function watchArtifacts(projectDir: string, onChange: () => void) {
     }
   };
 
-  refresh(0);
+  refresh();
   return () => {
     closed = true;
     clearTimeout(timer);

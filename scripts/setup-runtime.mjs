@@ -8,7 +8,7 @@ import { setupCloudflared } from "./setup-cloudflared.mjs";
 
 export const ARTIDECK_PACKAGE = "artideck";
 export const ARTIDECK_REPOSITORY = "https://github.com/Innei/artideck.git";
-const workflowCommit = "b29b7dae01c118718093d40426aaefa1967b3516";
+const workflowCommit = "5142c03c2603fd2a85dc3f240bf51bae4598018a";
 const runtimeManifestDir = new URL("./runtime/", import.meta.url);
 const npmRegistry = "--registry=https://registry.npmjs.org/";
 
@@ -27,8 +27,8 @@ function packageReady(runtimeDir, version) {
 }
 
 export function setupRuntime({
-  runtimeDir = process.env.PASEO_ARTIDECK_RUNTIME_DIR || process.env.PASEO_RYUGI_RUNTIME_DIR || path.join(os.homedir(), ".paseo", "artideck-runtime"),
-  run = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }),
+  runtimeDir = process.env.PASEO_ARTIDECK_RUNTIME_DIR || path.join(os.homedir(), ".paseo", "artideck-runtime"),
+  run = (command, args, options) => execFileSync(command, args, { ...options, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }),
 } = {}) {
   runtimeDir = path.resolve(runtimeDir);
   fs.mkdirSync(runtimeDir, { recursive: true });
@@ -49,9 +49,11 @@ export function setupRuntime({
   const workflowDir = path.join(runtimeDir, "workflow");
   const git = (...args) => run("git", ["-c", "core.hooksPath=/dev/null", "-C", workflowDir, ...args]);
   fs.mkdirSync(workflowDir, { recursive: true });
-  if (!fs.existsSync(path.join(workflowDir, ".git"))) git("init");
   let commit;
-  try { commit = String(git("rev-parse", "HEAD")).trim(); } catch {}
+  if (!fs.existsSync(path.join(workflowDir, ".git"))) git("init");
+  else {
+    try { commit = String(git("rev-parse", "--verify", "--quiet", "HEAD")).trim(); } catch {}
+  }
   if (commit !== workflowCommit) {
     git("fetch", "--depth", "1", ARTIDECK_REPOSITORY, workflowCommit);
     git("checkout", "--detach", workflowCommit);
@@ -60,6 +62,10 @@ export function setupRuntime({
   if (commit !== workflowCommit) {
     throw new Error(`Artideck workflow commit 不匹配：${commit}`);
   }
+  const cli = path.join(runtimeDir, "node_modules", ARTIDECK_PACKAGE, "dist", "cli.cjs");
+  run("node", [cli, "integration", "add", fileURLToPath(new URL("./integration", import.meta.url))], {
+    env: { ...process.env, RYUGI_SERVER_HOME: path.join(runtimeDir, "state", "server") },
+  });
   fs.writeFileSync(manifestPath, `${JSON.stringify({ package: ARTIDECK_PACKAGE, version, workflowCommit, packageLockDigest }, null, 2)}\n`);
   return runtimeDir;
 }

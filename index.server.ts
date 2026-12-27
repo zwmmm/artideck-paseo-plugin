@@ -3,11 +3,10 @@ import { URL } from "node:url";
 import { remoteAccessSettings, remoteArtifactRpc, startTunnelRpc, stopTunnelRpc, tunnelStatus } from "./shared/remoteAccess.js";
 import { startTailscaleServe } from "./server/tailscaleServe.js";
 import { createLocalProbe, createQuickTunnel } from "./server/quickTunnel.js";
-import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { sessionDataRpc, workspaceChanges } from "./shared/contracts.js";
 import { browserChanges, browserSettings, defaultArtifactBrowser } from "./shared/browserSettings.js";
-import { realArtideckBridge } from "./server/realArtideckBridge.js";
-import { createMonitorSessions } from "./server/monitorSessions.js";
+import { artifactLinks, realArtideckBridge } from "./server/realArtideckBridge.js";
 import { getPrivateRuntime } from "./server/privateRuntime.js";
 import { registerRuntimeUpdates } from "./server/runtimeUpdate.js";
 import { artideckInstructions, createArtideckTool } from "./server/workflowIntegration.js";
@@ -61,8 +60,7 @@ export default function contribute(server: PluginServerContext) {
       unsubscribe();
     }
   });
-  const monitors = createMonitorSessions(undefined, runtime);
-  const openedArtifacts = new Map<string, Array<{ artifact: string; url: string }>>();
+  const openedArtifacts = new Map<string, Set<string>>();
   let disposed = false;
   server.handle(workspaceChanges, async ({ workspaceId }, { paseo, push, signal }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
@@ -77,7 +75,7 @@ export default function contribute(server: PluginServerContext) {
       if (signal.aborted) { stop(); resolve(); }
     });
   });
-  const sessionData = async ({ agentId, workspaceId }: { agentId: string; workspaceId: string }, { paseo }: PluginHandlerContext) => {
+  server.handle(sessionDataRpc, async ({ agentId, workspaceId }, { paseo }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
     const ws = workspace.current() || await workspace.refresh();
     if (!ws) throw new Error("工作区不可用");
@@ -94,12 +92,7 @@ export default function contribute(server: PluginServerContext) {
       cursor = page.hasOlder && page.startCursor ? page.startCursor : undefined;
     } while (cursor);
     const projectDir = runtime.getProjectDir(ws);
-    const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [...texts, ...((openedArtifacts.get(agentId) || []).map(({ url }) => url))]);
-    if (!disposed) monitors.bind(agentId, workspaceId, artifacts.map(({ artifact }) => ({ project: projectDir, artifact })), paseo);
-    return { artifacts: artifacts.filter((item) => !item.pending) };
-  };
-  server.handle(sessionDataRpc, async (input, context) => {
-    const { artifacts } = await sessionData(input, context);
+    const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [...texts, ...(openedArtifacts.get(agentId) || [])]);
     return artifacts.length ? { artifacts, localProbe: await localProbe.url() } : { artifacts };
   });
   async function openTunnel(resolveUrl: () => Promise<string>) {
@@ -114,35 +107,27 @@ export default function contribute(server: PluginServerContext) {
     return { url: await tunnel.open(url, method === "tailscale" ? "" : password, method === "tailscale" ? startTailnet : undefined) };
   }
   server.handle(startTunnelRpc, () => openTunnel(async () => {
-    const projectDir = runtime.getProjectDir(runtime.runtimeDir);
-    const local = new URL(await realArtideckBridge.startUrl(projectDir));
+    const local = new URL(await realArtideckBridge.startUrl(runtime.runtimeDir));
     return new URL("/", local).href;
   }));
   server.handle(remoteArtifactRpc, async ({ url }) => {
     const tunneled = await tunnel.resolve(url);
     return { url: tunneled ?? url };
   });
-  const refresh = (agentId: string, workspaceId: string | null, context: PluginHandlerContext) => {
-    if (workspaceId && !disposed) void sessionData({ agentId, workspaceId }, context).catch((error) => console.error("[Artideck] monitor 绑定失败", error));
-  };
-  const removeTurnHook = server.addHook("agent.turn.after", async ({ agent }, context) => { refresh(agent.id, agent.workspaceId, context); });
-  const removeArchiveHook = server.addHook("agent.archive.after", async ({ agent }) => { monitors.remove(agent.id); openedArtifacts.delete(agent.id); });
+  const removeArchiveHook = server.addHook("agent.archive.after", async ({ agent }) => { openedArtifacts.delete(agent.id); });
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }, context) => {
     if (request.purpose !== "interactive" || !request.workspaceId) return;
     const workspace = context.paseo.workspaces.ref(request.workspaceId);
     const ws = workspace.current() || await workspace.refresh();
     if (!ws) throw new Error("Artideck 工作区不可用");
-    const sessionRuntime = getPrivateRuntime();
+    const sessionRuntime = getPrivateRuntime(request.agentId);
     const projectDir = sessionRuntime.getProjectDir(ws);
-    setTimeout(() => refresh(request.agentId, request.workspaceId, context), 0);
-    const tool = createArtideckTool(sessionRuntime, projectDir, async (output) => {
-      const artifacts = await realArtideckBridge.sessionArtifacts(projectDir, [output]);
-      const existing = openedArtifacts.get(request.agentId) || [];
-      const merged = [...new Map([...existing, ...artifacts].map((a) => [a.artifact, a])).values()];
-      openedArtifacts.set(request.agentId, merged);
-      if (!disposed) monitors.bind(request.agentId, request.workspaceId!, merged.map(({ artifact }) => ({ project: projectDir, artifact })), context.paseo);
+    const tool = createArtideckTool(sessionRuntime, projectDir, (output) => {
+      const urls = openedArtifacts.get(request.agentId) ?? new Set<string>();
+      for (const url of artifactLinks(output)) urls.add(url);
+      openedArtifacts.set(request.agentId, urls);
     });
     return { ...request, tools: [...request.tools, tool], appendSystemPrompt: [...(request.appendSystemPrompt || []), artideckInstructions(sessionRuntime, projectDir, request.cwd)] };
   });
-  return async () => { disposed = true; stopRuntimeUpdates(); localProbe.close(); tunnel.stop(); await unsubscribeRemote(); removeTurnHook(); removeArchiveHook(); removeOpenHook(); monitors.close(); };
+  return async () => { disposed = true; stopRuntimeUpdates(); localProbe.close(); tunnel.stop(); await unsubscribeRemote(); removeArchiveHook(); removeOpenHook(); };
 }

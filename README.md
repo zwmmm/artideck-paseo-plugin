@@ -2,7 +2,7 @@
 
 **从 Paseo 原会话打开 Artideck 工件，让批注、方案选择和答复直接回到 Agent。**
 
-在电脑上看画板、换一台设备继续审阅，或直接在 Artideck 里回答 Agent 的问题。反馈提交后，原会话会收到通知，Agent 可以接着处理。
+在电脑上看画板、换一台设备继续审阅，或直接在 Artideck 里回答 Agent 的问题。Artideck 会把反馈通知发给最近启动或检查该工件的 Agent 会话。
 
 [快速开始](#快速开始) · [跨设备访问](#跨设备访问) · [本地开发](#本地开发) · [版本发布](https://github.com/zwmmm/artideck-paseo-plugin/releases)
 
@@ -16,15 +16,15 @@
 
 | 能力 | 在 Paseo 里怎么用 |
 | --- | --- |
-| **从会话直达工件** | 输入框上方显示当前会话的文档、画板、HTML、幻灯片、白板、验证报告、数据报告和分镜入口。每种工件显示一个入口，可选用 Paseo 内置浏览器或系统默认浏览器打开。 |
+| **从会话直达工件** | 输入框上方显示当前会话的文档、画板、HTML、幻灯片、白板、验证报告、数据报告、表格和分镜入口。每种工件显示一个入口，可选用 Paseo 内置浏览器或系统默认浏览器打开。 |
 | **换设备继续审阅** | 仅当在插件设置中主动开启隧道后，异机点击原入口才会自动切换为密码保护的 TryCloudflare 隧道链接；同机始终直连本地地址。未开启隧道时，异机也使用正常本地地址，可配合其他端口转发工具使用。 |
-| **反馈回到原会话** | 评论、方案选择、答复和撤回会通知关联的 Agent。时间线默认折叠成摘要，点开可查看原文。 |
+| **反馈自动排队** | 每个工件只通知一个会话。Agent 正在工作时，反馈排到当前轮次之后。点击时间线里的通知可查看原文。 |
 | **会话自带 Artideck 工作流** | 插件提供隔离的 Artideck CLI 和完整工作流技能，覆盖需求、设计、实现、调试和验证。项目组件与规范仍从实际源码工作区读取。 |
 | **跨工作区复用** | 同一 Paseo 项目的所有 worktree 共享工件。插件提示 Agent 先查找已有画板和文档，同一页面或主题沿用原链接，新页面参考项目设计规范和已确认的画板。 |
 
 ## 快速开始
 
-在**运行 Agent 会话的 Paseo 宿主**安装插件。宿主需要 Paseo 0.17.3 或更高版本、Node.js 20.12 或更高版本、npm 和 Git。安装时会联网准备隔离的 Artideck 运行时。
+在**运行 Agent 会话的 Paseo 宿主**安装插件。宿主需要 Paseo 及其 CLI 0.19.0 或更高版本、Node.js 20.12 或更高版本、npm 和 Git。安装时会联网准备隔离的 Artideck 运行时。
 
 ```bash
 paseo plugin install npm:artideck-paseo-plugin
@@ -38,7 +38,7 @@ paseo plugin install git:zwmmm/artideck-paseo-plugin
 
 1. **创建工件**。打开 Agent 会话，例如发送「设计一个通知设置页面，给出两种布局方案」。
 2. **打开工件**。Agent 交付后，点击输入框上方的「文档」或「画板」。可以在插件的「工件浏览器」设置中选择浏览器。
-3. **提交反馈**。在 Artideck 留言、选择一个方案或回答问题。回到 Paseo 可在原会话查看通知，Agent 会收到完整反馈。
+3. **提交反馈**。在 Artideck 留言、选择一个方案或回答问题。Agent 收到通知后，可通过内置工具读取完整反馈。
 
 ## 跨设备访问
 
@@ -71,21 +71,21 @@ npm test
 <details>
 <summary>运行时目录与依赖</summary>
 
-- 默认运行时为 `~/.paseo/artideck-runtime`，可在启动插件进程前通过 `PASEO_ARTIDECK_RUNTIME_DIR`（或兼容变量 `PASEO_RYUGI_RUNTIME_DIR`）调整。运行时内的 CLI 位于 `node_modules/artideck/dist/cli.cjs`，技能位于 `workflow/skills`，服务状态位于 `state/server`。
+- 默认运行时为 `~/.paseo/artideck-runtime`，可在启动插件进程前通过 `PASEO_ARTIDECK_RUNTIME_DIR` 调整。运行时内的 CLI 位于 `node_modules/artideck/dist/cli.cjs`，技能位于 `workflow/skills`，服务状态位于 `state/server`。
 - 工件保存在 `projects/<项目哈希>/<首次使用的项目名>/.artideck/artifacts`。项目哈希取 `paseo:<projectId>` 的 SHA256 前 16 位。项目改名后沿用原目录，同名项目按 ID 隔离。按工作区存放的历史工件和全局 Artideck / Ryugi 工件不会自动迁移。
 - Artideck 主服务候选端口为 27419–27421，画板服务候选端口为 27429–27431。隧道使用 Artideck 实际监听的主端口，代理端口由系统分配。
-- 安装流程会动态获取 npm 最新稳定版 `artideck` 与对应版本标签的工作流（不固定版本号），并为 macOS / Linux x64、arm64 及 Windows x64 下载、校验并缓存官方 cloudflared。打开工件时复用已安装的程序。
+- 安装流程锁定 `artideck@2.3.17` 和对应的工作流提交。设置页可更新到最新稳定版。安装时还会为 macOS / Linux x64、arm64 及 Windows x64 下载、校验并缓存官方 cloudflared。打开工件时复用已安装的程序。
 
 </details>
 
 <details>
 <summary>会话绑定与反馈</summary>
 
-- 插件在交互会话打开时注入 `artideck` 工具和技能路径。工具将命令参数和可选的标准输入 `stdin` 传给 CLI，默认在共享项目目录执行。`start` 默认使用 `--background --no-open`，显式指定的启动方式优先。
+- 插件在交互会话打开时注入 `artideck` 工具和技能路径。工具将命令参数和可选的标准输入 `stdin` 传给 CLI，在当前 Paseo 项目的共享目录执行，显式传入的 `--project-dir` 也须指向该目录。`start` 默认使用 `--background --no-open`，显式指定的启动方式优先。
 - 画板入口在 `canvas.json` 可解析且至少一个引用的页面、图片或视频文件非空时显示。
-- 工具启动工件或 Agent 交付本地地址后，插件会绑定该会话。同一工件关联多个会话时，各会话都可收到反馈。反馈通过 socket 推送，传输确认仅表示反馈已送达会话。
-- 文件事件刷新工件入口，60 秒轮询作为兜底。关闭 Paseo 客户端后，宿主上的反馈监听仍可运行。插件重载后，会在会话恢复、完成一轮或界面同步时重建绑定。
-- 通知摘要和工件入口随 Paseo 切换为中文或英文，其他语言使用英文。评论正文和原始通知保留原文。`slides` 工件的主文件使用 HTML。
+- 安装时通过 `integration add` 注册 Paseo 自定义宿主。Artideck 将每个工件的反馈发给最后对它执行 `start` 或 `check` 的会话。查询列表、刷新快捷入口或打开浏览器链接不会转移绑定。
+- 宿主的登录环境需要能找到 `node` 和 `paseo`。收到官方 `feedback` 事件后，插件通过 `paseo send --behavior queue --no-wait` 将提示词原文排入对应会话。投递失败由 Artideck 处理。文件监听和定时刷新只更新工件入口。
+- 通知摘要和工件入口随 Paseo 切换为中文或英文，其他语言使用英文。评论正文和原始通知保留原文。多页文档可从子页链接直接打开。幻灯片使用 `deck.xml`，表格使用 `columns.json` 和 `rows.jsonl`。
 - 插件通过专用运行时启动 Artideck，Agent 会话无需另装全局 hook 或 Paseo Hub Triggers。插件重载后，空闲会话会在下次发送消息前重新打开并取得工具与指令。
 
 </details>

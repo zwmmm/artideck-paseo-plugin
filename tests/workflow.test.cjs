@@ -26,6 +26,11 @@ test('私有工具透传命令、参数和标准输入，保留启动默认值�
     assert.equal(data.home, dir);
     assert.equal(data.cwd, fs.realpathSync(dir));
     assert.equal(starts.length, 1);
+    for (const args of [['get', '--project-dir=/other'], ['start', '--project-dir', '../other']]) {
+      const outside = await tool.execute({ args }, context);
+      assert.equal(outside.isError, true);
+    }
+    assert.equal(starts.length, 1);
     const patch = ['canvas', 'patch', '--artifact', 'artboard/login'];
     const stdin = '{"boards":{"login":{"title":"登录"}}}';
     const updated = await tool.execute({ args: patch, stdin }, context);
@@ -39,8 +44,8 @@ test('私有工具透传命令、参数和标准输入，保留启动默认值�
     assert.equal(pending.isError, false);
     assert.match(pending.text, /check/);
     for (const args of [
-      [], ['--version'], ['project-board', '--json'], ['get', '--project-dir=/other', '--format', 'brief'],
-      ['start', '--foreground', '--open', '--port=1234', '--host', 'localhost', '--project-dir', '/other'],
+      [], ['--version'], ['project-board', '--json'], ['get', '--project-dir=.', '--format', 'brief'],
+      ['start', '--foreground', '--open', '--port=1234', '--host', 'localhost', '--project-dir', dir],
       ['future-command', '--', 'one argument', '$HOME'],
     ]) {
       const response = await tool.execute({ args }, context);
@@ -70,18 +75,17 @@ test('full skills 使用私有绝对路径且注入会话工具，不改其他�
   const Module = require('node:module');
   const originalLoad = Module._load;
   try {
-    for (const name of ['using-adeck', 'brainstorming', 'artifacts', 'executing-specs']) {
+    for (const name of ['route', 'brainstorming', 'artifacts', 'executing-specs']) {
       fs.mkdirSync(path.join(dir, name));
       fs.writeFileSync(path.join(dir, name, 'SKILL.md'), name);
     }
     const runtime = { runtimeDir: dir, skillsDir: dir, getProjectDir: () => '/private-project' };
     const prompt = artideckInstructions(runtime, '/private-project', '/source');
-    assert.match(prompt, /using-adeck\/SKILL\.md/);
+    assert.match(prompt, /route\/SKILL\.md/);
     assert.match(prompt, new RegExp(`adeck:brainstorming: ${path.join(dir, 'brainstorming', 'SKILL.md')}`));
     assert.match(prompt, /Source workspace: \/source/);
     Module._load = function (name, ...args) {
       if (name === './server/privateRuntime.js') return { getPrivateRuntime: () => runtime };
-      if (name === './server/monitorSessions.js') return { createMonitorSessions: () => ({ bind() {}, close() {} }) };
       return originalLoad.call(this, name, ...args);
     };
     const contribute = require('../index.server.ts').default;

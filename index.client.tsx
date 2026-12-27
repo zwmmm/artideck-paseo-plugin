@@ -11,7 +11,7 @@ import { sessionDataRpc, workspaceChanges } from "./shared/contracts.js";
 import { artifactTypes, type ArtifactType } from "./shared/artifacts.js";
 import { browserChanges, defaultArtifactBrowser, type ArtifactBrowser as BrowserPreference } from "./shared/browserSettings.js";
 
-const artifactIcons = { document: "FileText", artboard: "LayoutGrid", html: "Code", slides: "Presentation", whiteboard: "Pencil", verify: "ClipboardCheck", report: "ChartNoAxesCombined", storyboard: "Clapperboard" };
+const artifactIcons = { document: "FileText", artboard: "LayoutGrid", html: "Code", slides: "Presentation", whiteboard: "Pencil", verify: "ClipboardCheck", report: "ChartNoAxesCombined", storyboard: "Clapperboard", table: "Table" };
 
 export default function contribute(client: PluginClientContext) {
   let nextRequestId = 0;
