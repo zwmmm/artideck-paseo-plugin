@@ -65,8 +65,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(workspaceChanges, async ({ workspaceId }, { paseo, push, signal }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
     const ws = workspace.current() || await workspace.refresh();
-    if (!ws) throw new Error("工作区不可用");
-    if (signal.aborted) return;
+    if (ws?.projectId == null || signal.aborted) return;
     const stop = watchArtifacts(runtime.getProjectDir(ws), () => {
       void push({ changed: true }).catch((error) => console.error("[Artideck] 推送失败", error));
     });
@@ -78,7 +77,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(sessionDataRpc, async ({ agentId, workspaceId }, { paseo }) => {
     const workspace = paseo.workspaces.ref(workspaceId);
     const ws = workspace.current() || await workspace.refresh();
-    if (!ws) throw new Error("工作区不可用");
+    if (ws?.projectId == null) return { artifacts: [] };
     const agent = paseo.agents.ref(agentId);
     const snapshot = agent.current() || (await agent.refresh())?.agent;
     if (!snapshot || snapshot.workspaceId !== workspaceId) throw new Error("会话不属于当前工作区");
@@ -119,7 +118,7 @@ export default function contribute(server: PluginServerContext) {
     if (request.purpose !== "interactive" || !request.workspaceId) return;
     const workspace = context.paseo.workspaces.ref(request.workspaceId);
     const ws = workspace.current() || await workspace.refresh();
-    if (!ws) throw new Error("Artideck 工作区不可用");
+    if (ws?.projectId == null) return;
     const sessionRuntime = getPrivateRuntime(request.agentId);
     const projectDir = sessionRuntime.getProjectDir(ws);
     const tool = createArtideckTool(sessionRuntime, projectDir, (output) => {

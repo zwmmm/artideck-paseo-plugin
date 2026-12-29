@@ -40,6 +40,25 @@ Module._load = function (name, ...args) {
 const server = require("../index.server.ts").default;
 Module._load = originalLoad;
 
+test("无项目会话正常打开，不注入工具、读取工件或监听目录", async (t) => {
+  const handlers = {};
+  const cleanup = server({
+    registerSettings: () => ({ subscribe: () => () => {} }),
+    addHook(name, fn) { handlers[name] = fn; return () => {}; },
+    handle(contract, fn) { handlers[contract.name] = fn; },
+  });
+  t.after(cleanup);
+  const input = { agentId: "session", workspaceId: "managed" };
+  const request = { ...input, purpose: "interactive", cwd: "/managed", tools: [] };
+  for (const ws of [null, { id: "managed", projectId: null }]) {
+    const workspace = { current: () => null, refresh: async () => ws };
+    const context = { paseo: { workspaces: { ref: () => workspace } }, signal: new AbortController().signal };
+    assert.equal(await handlers["agent.open.before"]({ request }, context), undefined);
+    assert.deepEqual(await handlers["artideck.session-data"](input, context), { artifacts: [] });
+    await handlers["artideck.workspace-changes"]({ workspaceId: input.workspaceId }, context);
+  }
+});
+
 test("只将会话交付的工件归属给该会话", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-session-"));
   const oldArtifacts = realArtideckBridge.sessionArtifacts;
