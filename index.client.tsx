@@ -75,7 +75,8 @@ export default function contribute(client: PluginClientContext) {
       const result = await client.rpc(sessionDataRpc, { agentId: id, workspaceId: state.workspaceId });
       if (lifetime.signal.aborted || agents.get(id) !== state) return;
       state.localProbe = result.localProbe;
-      for (const kind of artifactTypes) {
+      // Give each onPress its own entry. Hermes can share loop bindings in dynamically loaded plugins.
+      artifactTypes.forEach((kind) => {
         const artifact = result.artifacts.find((x) => x.artifact.startsWith(`${kind}/`));
         const entry = state.artifacts.get(kind);
         if (!artifact) { entry?.button?.remove(); state.artifacts.delete(kind); }
@@ -105,7 +106,7 @@ export default function contribute(client: PluginClientContext) {
           });
           state.artifacts.set(kind, next);
         }
-      }
+      });
     } catch (error) { console.error("[Artideck] 会话同步失败", error); }
     finally { state.checking = false; if (state.pending) { state.pending = false; void check(id); } }
   };
