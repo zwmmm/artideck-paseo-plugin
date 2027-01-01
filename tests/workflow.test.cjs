@@ -55,35 +55,35 @@ test('私有工具透传命令、参数和标准输入，保留启动默认值�
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('route 入口 skill 使用 adeck 前缀并注入会话工具', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck-route-skills-'));
+test('会话只列一次技能根目录，保留 route 绝对路径和可用的同级技能', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck route skills-'));
   try {
-    for (const name of ['route', 'brainstorming', 'artifacts', 'executing-specs']) {
+    for (const name of ['route', 'brainstorming', 'artifacts', 'future-skill']) {
       fs.mkdirSync(path.join(dir, name));
       fs.writeFileSync(path.join(dir, name, 'SKILL.md'), name);
     }
-    const runtime = { runtimeDir: dir, skillsDir: dir, getProjectDir: () => '/private-project' };
-    const prompt = artideckInstructions(runtime, '/private-project', '/source');
-    assert.match(prompt, /route\/SKILL\.md/);
-    assert.match(prompt, new RegExp(`adeck:route: ${path.join(dir, 'route', 'SKILL.md')}`));
-    assert.match(prompt, new RegExp(`adeck:brainstorming: ${path.join(dir, 'brainstorming', 'SKILL.md')}`));
+    fs.mkdirSync(path.join(dir, 'incomplete'));
+    const prompt = artideckInstructions({ skillsDir: dir }, '/private-project', '/source');
+    assert.ok(prompt.includes(`adeck:route: ${path.join(dir, 'route', 'SKILL.md')}`));
+    assert.equal(prompt.split(dir).length - 1, 1);
+    for (const name of ['brainstorming', 'artifacts', 'future-skill']) {
+      assert.ok(prompt.includes(`adeck:${name}`));
+    }
+    assert.doesNotMatch(prompt, /incomplete/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('full skills 使用私有绝对路径且注入会话工具，不改其他启动配置', async () => {
+test('交互会话注入项目工具与工作区指令，不改其他启动配置', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'artideck-skills-'));
   const Module = require('node:module');
   const originalLoad = Module._load;
   try {
-    for (const name of ['route', 'brainstorming', 'artifacts', 'executing-specs']) {
-      fs.mkdirSync(path.join(dir, name));
-      fs.writeFileSync(path.join(dir, name, 'SKILL.md'), name);
-    }
+    fs.mkdirSync(path.join(dir, 'route'));
+    fs.writeFileSync(path.join(dir, 'route', 'SKILL.md'), 'route');
     const runtime = { runtimeDir: dir, skillsDir: dir, getProjectDir: () => '/private-project' };
     const prompt = artideckInstructions(runtime, '/private-project', '/source');
-    assert.match(prompt, /route\/SKILL\.md/);
-    assert.match(prompt, new RegExp(`adeck:brainstorming: ${path.join(dir, 'brainstorming', 'SKILL.md')}`));
-    assert.match(prompt, /Source workspace: \/source/);
+    assert.ok(prompt.includes('/source'));
+    assert.ok(prompt.includes('/private-project'));
     Module._load = function (name, ...args) {
       if (name === './server/privateRuntime.js') return { getPrivateRuntime: () => runtime };
       return originalLoad.call(this, name, ...args);
@@ -126,6 +126,12 @@ test('full skills 使用私有绝对路径且注入会话工具，不改其他�
     assert.equal(updated.env, request.env);
     assert.deepEqual(request.tools, [{ name: 'existing' }]);
     assert.equal(await hooks['agent.open.before']({ request: { ...request, purpose: 'history' } }, context), undefined);
+    const open = capabilities => hooks['agent.open.before']({ request: { ...request, capabilities } }, context);
+    assert.equal(await open({ tools: false, appendSystemPrompt: true }), undefined);
+    assert.equal(await open({ tools: true, disabledTools: ['artideck'] }), undefined);
+    const toolsOnly = await open({ tools: true, appendSystemPrompt: false });
+    assert.deepEqual(toolsOnly.tools.map(t => t.name), ['existing', 'artideck']);
+    assert.deepEqual(toolsOnly.appendSystemPrompt, ['existing prompt']);
     await cleanup();
   } finally { Module._load = originalLoad; fs.rmSync(dir, { recursive: true, force: true }); }
 });

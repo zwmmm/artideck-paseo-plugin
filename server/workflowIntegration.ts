@@ -10,17 +10,19 @@ const exec = promisify(execFile);
 type Runtime = ReturnType<typeof getPrivateRuntime>;
 
 export function artideckInstructions(runtime: Runtime, projectDir: string, cwd: string) {
-  const skills = fs.readdirSync(runtime.skillsDir).filter((name) => fs.existsSync(path.join(runtime.skillsDir, name, "SKILL.md")));
+  const siblings = fs.readdirSync(runtime.skillsDir)
+    .filter((name) => name !== "route" && fs.existsSync(path.join(runtime.skillsDir, name, "SKILL.md")))
+    .map((name) => `adeck:${name}`);
   return [
-    "Artideck is built into this Paseo session. It is a local artifact tool, not an external MCP service. Use the artideck tool supplied in this session for artifact CLI operations.",
-    `At the start of each conversation, read route/SKILL.md and follow its task routing, then read the stage skills it selects. The user does not need to mention Artideck: new requirements, design, implementation and debugging enter the appropriate workflow automatically. Plain questions and read-only checks need no workflow skill, as defined upstream. The full workflow is available at the absolute paths below; read files directly instead of relying on a globally installed Skill tool. Resolve referenced files relative to each skill directory.`,
-    ...skills.map((name) => `adeck:${name}: ${path.join(runtime.skillsDir, name, "SKILL.md")}`),
-    `Source workspace: ${cwd}. Inspect its reusable components, layouts and design rules there. Default Artideck project: ${projectDir}. Use the native file paths returned by the tool.`,
-    "All worktrees of this Paseo project share local artifacts. Before designing or changing a UI, artboard or document, use the artideck tool with [\"get\"] to find related work across sessions. Inspect likely matches with get --artifact <type>/<id> --detail and read relevant board HTML and CSS. Match by page or topic, including pages inside larger artboards.",
-    "For the same page or document topic, start the existing artifact by its exact ID and edit it in place, keeping its link, other pages and feedback. Add dialogs and states to that artboard. If several matches remain ambiguous, ask which one to update. Create a new artifact only for a new subject or an explicit request for a separate version. For new pages, follow the current workspace's design system and reuse relevant approved styles and layouts from related local boards.",
-    "For artboard content changes edit the relevant HTML and CSS. For structural changes pass a minimal JSON patch as the tool's stdin to canvas patch --artifact artboard/<id>.",
-    "Run adeck workflow commands through this session's artideck tool with the same arguments. It uses the private CLI and environment, with the shared project as its working directory. Use this project directory for all artifact commands. Return the actual URL from start. For a new table omit --purpose. Read document subpages with get --artifact document/<id> --page <page>. Follow user and host permissions for publishing, browser access and system changes.",
-    "Artideck routes feedback to the last session that ran start or check for that artifact. Read complete feedback with the artideck tool; acknowledge receipts only after applying their evidence. Do not fabricate user choices or acceptance. User instructions and existing project rules take priority.",
+    `adeck:route: ${path.join(runtime.skillsDir, "route", "SKILL.md")}`,
+    "Read this first every conversation. Follow routing automatically for requirements, design, implementation and debugging. Plain questions and read-only checks need no workflow. Read selected skills directly, resolving references relative to each skill.",
+    ...(siblings.length ? [`Replace the route directory with the unprefixed skill name for ${siblings.join(" ")}`] : []),
+    `Source workspace: ${cwd}. Inspect its reusable components, layouts and design rules.`,
+    `Run all adeck commands unchanged via the local artideck tool (private CLI and environment). Use returned native paths and the project shared across worktrees ${projectDir}`,
+    'Before UI, artboard or document design or edits, run ["get"] across sessions. Match topics or pages within boards via get --artifact <type>/<id> --detail and inspect relevant HTML/CSS. Ask if ambiguous.',
+    "Use start with the exact matching ID. Edit in place, preserving links, other pages and feedback. Add dialogs and states there. Create only for new subjects or explicitly requested separate versions. New pages reuse workspace design and approved local styles and layouts.",
+    "Edit board HTML/CSS for content. For structure send minimal JSON patches via stdin to canvas patch --artifact artboard/<id>. Omit --purpose for new tables. Read subpages with get --artifact document/<id> --page <page>. Return the actual start URL.",
+    "Last start/check session per artifact receives feedback. Read it fully via artideck. Acknowledge receipts only after applying evidence. Never invent choices or acceptance. User and project rules take priority. Respect user and host permissions for publishing, browsing and system changes.",
   ].join("\n");
 }
 
@@ -28,7 +30,7 @@ export function createArtideckTool(runtime: Runtime, projectDir: string, onStart
   return defineAgentTool({
     name: "artideck",
     title: "Artideck",
-    description: "Run Artideck CLI arguments in the shared Paseo project. Use get to find existing artifacts. Pass optional stdin as text. Start defaults to --background --no-open unless overridden.",
+    description: "Local Artideck CLI with optional text stdin. start defaults to --background --no-open.",
     input: z.object({ args: z.array(z.string()), stdin: z.string().optional() }),
     async execute({ args, stdin }, { signal }) {
       for (const [i, arg] of args.entries()) {
