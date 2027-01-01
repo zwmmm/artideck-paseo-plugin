@@ -104,7 +104,7 @@ test("按端口复用隧道，切换端口不关闭上一条隧道", async (t) =
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "artideck-tunnel-"));
   const binary = path.join(dir, "cloudflared");
   const calls = path.join(dir, "calls");
-  fs.writeFileSync(binary, `#!${process.execPath}
+  fs.writeFileSync(binary, `#!/usr/bin/env node
 const fs = require("node:fs");
 const calls = ${JSON.stringify(calls)};
 fs.appendFileSync(calls, JSON.stringify({ pid: process.pid, args: process.argv.slice(2) }) + "\\n");

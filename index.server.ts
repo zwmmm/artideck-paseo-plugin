@@ -116,6 +116,11 @@ export default function contribute(server: PluginServerContext) {
   const removeArchiveHook = server.addHook("agent.archive.after", async ({ agent }) => { openedArtifacts.delete(agent.id); });
   const removeOpenHook = server.addHook("agent.open.before", async ({ request }, context) => {
     if (request.purpose !== "interactive" || !request.workspaceId) return;
+    // Older hosts omit capabilities. Keep their original tool and prompt delivery.
+    const { capabilities } = request as typeof request & {
+      capabilities?: { tools?: boolean; disabledTools?: readonly string[]; appendSystemPrompt?: boolean };
+    };
+    if (capabilities?.tools === false || capabilities?.disabledTools?.includes("artideck")) return;
     const workspace = context.paseo.workspaces.ref(request.workspaceId);
     const ws = workspace.current() || await workspace.refresh();
     if (ws?.projectId == null) return;
@@ -126,7 +131,9 @@ export default function contribute(server: PluginServerContext) {
       for (const url of artifactLinks(output)) urls.add(url);
       openedArtifacts.set(request.agentId, urls);
     });
-    return { ...request, tools: [...request.tools, tool], appendSystemPrompt: [...(request.appendSystemPrompt || []), artideckInstructions(sessionRuntime, projectDir, request.cwd)] };
+    const tools = [...request.tools, tool];
+    if (capabilities?.appendSystemPrompt === false) return { ...request, tools };
+    return { ...request, tools, appendSystemPrompt: [...(request.appendSystemPrompt || []), artideckInstructions(sessionRuntime, projectDir, request.cwd)] };
   });
   return async () => { disposed = true; stopRuntimeUpdates(); localProbe.close(); tunnel.stop(); await unsubscribeRemote(); removeArchiveHook(); removeOpenHook(); };
 }
